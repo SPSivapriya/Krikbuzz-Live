@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Krikbuzz Live • Match Centre</title>
+    <meta name="theme-color" content="#074fd3" />
+    <link rel="manifest" href="/app.webmanifest" />
+    <link rel="icon" href="/ball.svg" />
+    <link rel="stylesheet" href="style.css" />
+    <script defer src="icons.js"></script>
+    <script defer src="app.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="wrap bar">
+        <strong
+          ><img src="ball.svg" width="35" alt="" />krikbuzz
+          <em>LIVE</em></strong
+        >
+        <nav>
+          <a href="#top">Match centre</a><a href="#predict">Predictions</a
+          ><a href="#rank">Leaderboard</a><a href="#askPanel">Fan zone</a>
+        </nav>
+        <button id="bell" aria-label="Wicket notifications">
+          <i data-lucide="bell"></i></button
+        ><button id="account">Sign in</button>
+      </div>
+    </header>
+    <main class="wrap" id="top">
+      <div class="crumb">
+        Cricket <span>›</span> Demo series <span>›</span> <b>IND vs AUS</b
+        ><small id="status" role="status">Connecting</small>
+      </div>
+      <div id="loader">
+        <img src="ball.svg" width="50" alt="" />
+        <p>Preparing the pitch…</p>
+      </div>
+      <div id="content" hidden>
+        <section class="hero">
+          <canvas id="stadium" aria-hidden="true"></canvas>
+          <div class="shade"></div>
+          <div class="overlay">
+            <div class="eyebrow">
+              <b id="live">● LIVE</b> 5-OVER SERIES <span>•</span> CHENNAI
+            </div>
+            <h1>India vs Australia</h1>
+            <div id="score" aria-live="polite"></div>
+            <div id="situation"></div>
+          </div>
+          <div id="impact" aria-hidden="true"></div>
+          <div class="strip">
+            <b>This over</b>
+            <div id="recent"></div>
+            <b id="total"></b>
+            <div id="rates"></div>
+          </div>
+        </section>
+        <div class="columns">
+          <div>
+            <article>
+              <div class="tabs">
+                <button class="active" data-mode="feed">Commentary</button
+                ><button data-mode="card">Scorecard</button
+                ><button data-mode="overs">Overs</button>
+              </div>
+              <div id="feed"></div>
+            </article>
+          </div>
+          <aside>
+            <article id="predict">
+              <h2><i data-lucide="crosshair"></i> Predict the over</h2>
+              <div id="prediction"></div>
+            </article>
+            <article id="rank">
+              <h2><i data-lucide="trophy"></i> Leaderboard</h2>
+              <div id="ranking"></div>
+            </article>
+            <article id="summary" hidden></article>
+          </aside>
+          <aside id="social">
+            <article id="askPanel">
+              <h2><i data-lucide="sparkles"></i> Ask the match</h2>
+              <div class="pad">
+                <div id="chips">
+                  <button>Who is the top scorer?</button
+                  ><button>Run rate?</button><button>How many sixes?</button>
+                </div>
+                <p id="answer" role="status"></p>
+                <form id="ask">
+                  <input
+                    required
+                    maxlength="300"
+                    aria-label="Question"
+                    placeholder="Ask a question…"
+                  /><button type="button" id="voice" aria-label="Voice input">
+                    <i data-lucide="mic"></i></button
+                  ><button aria-label="Ask">
+                    <i data-lucide="arrow-up"></i>
+                  </button>
+                </form>
+              </div>
+            </article>
+            <article>
+              <h2><i data-lucide="messages-square"></i> Fan chat</h2>
+              <div id="messages" role="log"></div>
+              <div class="pad">
+                <form id="chat">
+                  <input
+                    required
+                    maxlength="300"
+                    placeholder="Send a message…"
+                    aria-label="Message"
+                  /><button aria-label="Send">
+                    <i data-lucide="send"></i>
+                  </button>
+                </form>
+              </div>
+            </article>
+          </aside>
+        </div>
+        <footer id="foot"></footer>
+      </div>
+    </main>
+    <dialog id="modal">
+      <button id="close" aria-label="Close">×</button>
+      <h1 id="title"></h1>
+      <form id="auth">
+        <input
+          name="name"
+          maxlength="32"
+          placeholder="Display name"
+          aria-label="Name"
+        /><input
+          name="email"
+          type="email"
+          required
+          placeholder="Email"
+          aria-label="Email"
+        /><input
+          name="password"
+          type="password"
+          minlength="8"
+          maxlength="128"
+          required
+          placeholder="Password (8+ characters)"
+          aria-label="Password"
+        /><button id="submit"></button><small id="error" role="alert"></small>
+      </form>
+      <button id="switcher"></button
+      ><button id="simulate" hidden>Simulate a delivery</button
+      ><button id="logout" hidden>Sign out</button>
+    </dialog>
+    <div id="toast" role="status" hidden></div>
+  </body>
+</html>

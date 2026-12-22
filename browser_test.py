@@ -1,0 +1,17 @@
+from playwright.sync_api import sync_playwright
+with sync_playwright() as p:
+ b=p.chromium.launch(executable_path=__import__('os').environ.get('CHROME'))
+ t=b.new_page(viewport={'width':1350,'height':900})
+ t.on('pageerror',lambda e:print('ERROR',e))
+ t.on('console',lambda e:print(e.text[:100]) if e.type=='error' else None)
+ t.goto('http://localhost:5000')
+ t.wait_for_timeout(900)
+ t.screenshot(path='browser-preview.png')
+ t.set_default_timeout(3500)
+ t.click('#account');t.click('#switcher')
+ for k,v in dict(name='Siva',email='test'+str(__import__('time').time_ns())+'@example.com',password='12345678').items(): t.fill('[name='+k+']',v)
+ t.click('#submit');t.wait_for_selector('#account:has-text("Siva")')
+ t.click('.options button');t.wait_for_selector('.selected');t.click('#chips button');t.wait_for_timeout(400);print(t.inner_text('#answer'))
+ t.fill('#chat input','Go India');t.click('#chat button');t.wait_for_selector('#messages:has-text("Go India")')
+ t.click('[data-mode=card]');t.set_viewport_size({'width':375,'height':812});print(t.evaluate('document.body.scrollWidth'))
+ t.context.set_offline(True);t.reload();t.wait_for_selector('#content');print(t.inner_text('#status'))
