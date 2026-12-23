@@ -5,6 +5,18 @@
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>Krikbuzz Live • Match Centre</title>
     <meta name="theme-color" content="#074fd3" />
+    <style>
+      @media (max-width: 410px) {
+        header nav a {
+          font-size: 10px;
+        }
+      }
+      @media (min-width: 851px) and (max-width: 980px) {
+        header nav a {
+          font-size: 12px;
+        }
+      }
+    </style>
     <link rel="manifest" href="/app.webmanifest" />
     <link rel="icon" href="/ball.svg" />
     <link rel="stylesheet" href="style.css" />
@@ -20,7 +32,8 @@
         >
         <nav>
           <a href="#top">Match centre</a><a href="#predict">Predictions</a
-          ><a href="#rank">Leaderboard</a><a href="#askPanel">Fan zone</a>
+          ><a href="#rank">Leaderboard</a><a href="/history.html">History</a
+          ><a href="#askPanel">Fan zone</a>
         </nav>
         <button id="bell" aria-label="Wicket notifications">
           <i data-lucide="bell"></i></button

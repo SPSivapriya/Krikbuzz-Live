@@ -1,3 +1,4 @@
+import { setup, encode, json, historyRoutes } from "./records.js";
 import express from "express";
 import { DatabaseSync } from "node:sqlite";
 import { WebSocketServer } from "ws";
@@ -22,6 +23,7 @@ CREATE TABLE IF NOT EXISTS limits(uid INT,t INT);
 CREATE TABLE IF NOT EXISTS summaries(i INTEGER PRIMARY KEY,data TEXT);
 CREATE TABLE IF NOT EXISTS subs(endpoint TEXT PRIMARY KEY,data TEXT);
 CREATE TABLE IF NOT EXISTS config(id INTEGER PRIMARY KEY,data TEXT);`);
+const record = await setup(db);
 const get = (q, ...p) => db.prepare(q).get(...p),
   all = (q, ...p) => db.prepare(q).all(...p),
   run = (q, ...p) => db.prepare(q).run(...p);
@@ -36,7 +38,7 @@ function tx(fn) {
     throw e;
   }
 }
-const parse = (row) => row && JSON.parse(row.data),
+const parse = (row) => row && JSON.parse(json(row)),
   state = () =>
     parse(get("select data from balls order by seq desc limit 1"))?.score ||
     fresh();
@@ -62,6 +64,7 @@ let pub;
 function deliver(m) {
   for (let c of ws.clients)
     if (c.readyState === 1) {
+      if (c.replay && m.type === "ball") continue;
       if (c.bufferedAmount > 4e6) c.terminate();
       else if (m.type !== "ball" || m.seq > c.last) {
         if (m.type === "ball") c.last = m.seq;
@@ -101,12 +104,22 @@ ws.on("connection", (c, r) => {
   c.alive = true;
   c.on("pong", () => (c.alive = true));
   c.on("error", () => c.terminate());
-  for (let row of db
-    .prepare("select data from balls where seq>? order by seq")
-    .iterate(c.last)) {
-    c.send(row.data);
-    c.last++;
+  c.replay = true;
+  function drain() {
+    if (c.readyState !== 1) return;
+    if (c.bufferedAmount > 500000) return setTimeout(drain, 40);
+    let rows = all(
+      "select seq,data from balls where seq>? order by seq limit 100",
+      c.last,
+    );
+    for (let row of rows) {
+      c.send(json(row));
+      c.last = row.seq;
+    }
+    if (rows.length === 100) setImmediate(drain);
+    else c.replay = false;
   }
+  drain();
 });
 setInterval(() => {
   for (let c of ws.clients) {
@@ -155,7 +168,7 @@ async function enrich(b) {
   if (!v || v.length > 100 || /[\d\n<>]/.test(v)) return;
   b.commentary = v;
   b.ai = true;
-  run("update balls set data=? where seq=?", JSON.stringify(b), seq);
+  run("update balls set data=? where seq=?", encode(b), seq);
   emit({ type: "commentary", seq, commentary: v, ai: true });
 }
 async function summarize(s) {
@@ -183,7 +196,8 @@ function tick() {
     let s = state();
     if (s.done) s = next(s);
     let b = advance(s);
-    run("insert into balls values(?,?)", b.seq, JSON.stringify(b));
+    run("insert into balls(seq,data) values(?,?)", b.seq, encode(b));
+    record(b);
     if (b.complete || s.done)
       for (let p of all(
         "select * from picks where innings=? and points is null",
@@ -290,13 +304,27 @@ app.get(base + "/balls", (r, res) => {
   res.type("json");
   res.write('{"balls":[');
   let sep = "";
-  for (let row of db
-    .prepare("select data from balls where seq>? order by seq")
-    .iterate(n)) {
-    res.write(sep + row.data);
-    sep = ",";
+  const end = state().seq;
+  function drain() {
+    if (res.destroyed) return;
+    const batch = all(
+      "select seq,data from balls where seq>? and seq<=? order by seq limit 100",
+      n,
+      end,
+    );
+    for (let row of batch) {
+      n = row.seq;
+      let ok = res.write(sep + json(row));
+      sep = ",";
+      if (!ok) {
+        res.once("drain", drain);
+        return;
+      }
+    }
+    if (batch.length === 100) return setImmediate(drain);
+    res.end("]}");
   }
-  res.end("]}");
+  drain();
 });
 app.get(base + "/leaderboard", (r, res) => res.json({ leaderboard: board() }));
 app.get(base + "/chat", (r, res) => res.json({ messages: history() }));
@@ -308,6 +336,7 @@ app.use((r, res, next) => {
   );
   next();
 });
+const historicalAnswer = historyRoutes(app, db, get, all);
 app.get(base, (r, res) =>
   res.json({
     balls: all("select data from balls order by seq desc limit 80")
@@ -407,6 +436,8 @@ app.post(base + "/chat", async (r, res) => {
 app.post(base + "/ask", async (r, res) => {
   let q = str(r.body?.question);
   if (!q || q.length > 300) return err(res, 400, "Ask a shorter question");
+  let answer = historicalAnswer(q);
+  if (answer) return res.json({ answer });
   let f = facts(state()),
     k = await ai(
       "Choose one key that fully answers this current innings question. Return only the key. If uncertain return unknown.",

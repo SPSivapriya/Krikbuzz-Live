@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Match history • Krikbuzz Live</title>
+    <link rel="stylesheet" href="style.css" />
+    <link rel="icon" href="ball.svg" />
+    <script defer src="history.js"></script>
+    <style>
+      main.wrap {
+        max-width: 990px;
+        margin: 28px auto;
+      }
+      .bar a {
+        margin-left: auto;
+      }
+      .banner {
+        background: linear-gradient(115deg, #06235e, #0e65ea);
+        color: white;
+        padding: 24px;
+        border-radius: 16px;
+        margin: 18px 0;
+      }
+      .banner h1 {
+        font-size: 30px;
+        margin: 4px 0;
+      }
+      .banner p {
+        color: #d8ebff;
+      }
+      #filters,
+      .actions,
+      .tools {
+        display: flex;
+        gap: 10px;
+        flex-wrap: wrap;
+        align-items: center;
+        margin: 16px 0;
+      }
+      .tools {
+        justify-content: space-between;
+      }
+      select,
+      input[type="date"],
+      .btn,
+      .actions a {
+        background: white;
+        color: #155ccd;
+        font: 600 14px Inter;
+        padding: 11px;
+        border-radius: 9px;
+        border: 1px solid #cbdcf4;
+        width: auto;
+      }
+      .actions a.on,
+      .btn:hover {
+        background: #155bd5;
+        color: white;
+      }
+      #grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 365px), 1fr));
+        gap: 16px;
+      }
+      article {
+        margin: 0 0 12px;
+        padding: 20px;
+      }
+      article h2 {
+        padding: 0;
+        height: 46px;
+      }
+      .club {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        margin: 15px 0;
+        font-size: 16px;
+      }
+      .club img {
+        border-radius: 4px;
+        width: 32px;
+      }
+      .club b {
+        margin-left: auto;
+      }
+      .result {
+        color: #1355bc;
+        font-weight: 650;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        text-align: right;
+        margin: 18px 0;
+        font-size: 13px;
+      }
+      td,
+      th {
+        padding: 10px 1px;
+        border-bottom: 1px solid #ebeff5;
+      }
+      th {
+        color: #586d8d;
+      }
+      th:first-child,
+      td:first-child {
+        text-align: left;
+      }
+      .row {
+        padding: 14px 2px;
+      }
+      .tabs {
+        overflow: auto;
+      }
+      button:disabled {
+        opacity: 0.5;
+        cursor: default;
+      }
+      #metrics {
+        margin-top: 18px;
+      }
+      #metrics summary {
+        cursor: pointer;
+        color: #1257c0;
+      }
+      @media (max-width: 480px) {
+        article {
+          padding: 14px;
+        }
+        .actions a {
+          font-size: 12px;
+          padding: 9px;
+        }
+        .bar a {
+          font-size: 12px;
+        }
+        .bar {
+          padding-bottom: 9px;
+        }
+        #filters {
+          gap: 5px;
+        }
+        select,
+        input[type="date"] {
+          font-size: 12px;
+          padding: 9px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div class="wrap bar">
+        <strong
+          ><img src="ball.svg" width="35" alt="" />krikbuzz
+          <em>LIVE</em></strong
+        ><a href="/">← Live match</a>
+      </div>
+    </header>
+    <main class="wrap">
+      <div id="view" aria-live="polite"></div>
+      <details hidden id="metrics">
+        <summary>Admin · Database usage</summary>
+        <div id="usage"></div>
+      </details>
+    </main>
+  </body>
+</html>
