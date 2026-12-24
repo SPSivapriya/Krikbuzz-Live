@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import WebSocket from "ws";
 import { advance, fresh, points, bucket, facts } from "./engine.js";
+if (!process.env.KB_TEST_SCHEMA) throw Error("Use npm test");
 let dir = mkdtempSync(join(tmpdir(), "kb-")),
   proc,
   clients = [],
@@ -121,6 +122,16 @@ try {
   assert.equal(latencies.length, 3600);
   assert.ok(Math.max(...latencies) < 1000);
   assert.ok(last.innings >= 3);
+  const completed = (await req("history/matches?page=1&limit=1")).matches[0];
+  assert.equal(completed.innings.length, 2);
+  assert.equal((await req("history/matches/M1")).result, completed.result);
+  assert.equal((await req("history/matches/1/balls?limit=3")).balls.length, 3);
+  assert.equal(
+    (await req("ask", { question: "Who won the previous match?" })).answer,
+    completed.result,
+  );
+  assert.equal((await req("admin/database/stats")).balls, 73);
+  assert.ok((await req("matches/demo")).balls.length);
   let replay = await connect(4, false);
   token = (await req("auth/signup", { ...user, email: "second@example.org" }))
     .token;

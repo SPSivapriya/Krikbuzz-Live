@@ -3,19 +3,28 @@
   "type": "module",
   "scripts": {
     "start": "node --env-file-if-exists=.env server.js",
-    "test": "node test.js"
+    "test": "node --env-file-if-exists=.env test-runner.js test.js && node --env-file-if-exists=.env test-runner.js history-test.js",
+    "db:migrate": "node --env-file-if-exists=.env database-cli.js migrate",
+    "db:import": "node --env-file-if-exists=.env database-cli.js import",
+    "db:verify": "node --env-file-if-exists=.env database-cli.js verify"
   },
   "dependencies": {
     "@fontsource-variable/inter": "^5.3.2",
     "@fontsource/barlow-condensed": "^5.3.1",
+    "@neon/config": "^1.19.0",
+    "@neon/env": "^2.1.32",
     "express": "^5.3.0",
     "flag-icons": "^7.9.0",
     "lucide": "^1.95.0",
+    "pg": "^8.23.1",
     "redis": "^6.4.0",
     "web-push": "^4.0.0",
     "ws": "^8.23.4"
   },
   "devDependencies": {
     "prettier": "^3.10.3"
+  },
+  "engines": {
+    "node": ">=24"
   }
 }

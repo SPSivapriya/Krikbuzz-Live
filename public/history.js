@@ -247,33 +247,3 @@ view.innerHTML =
     (view.innerHTML =
       '<article>History unavailable. Check your connection or <a href="/history.html">reset filters</a>.</article>'),
 );
-if (sessionStorage.token)
-  fetchData("/api/admin/database/stats")
-    .then((d) => {
-      document.getElementById("metrics").hidden = false;
-      let mb = (n) => (n / 1048576).toFixed(2) + " MB";
-      document.getElementById("usage").innerHTML =
-        table(
-          ["Database", "Value"],
-          [
-            ["Matches", d.matches],
-            ["Completed", d.completed],
-            ["Live match", d.active || "–"],
-            ["Innings", d.innings],
-            ["Balls", d.balls],
-            ["Users", d.users],
-            ["Predictions", d.picks],
-            ["Messages", d.chat],
-            ["SQLite", mb(d.bytes)],
-            ["WAL", mb(d.wal)],
-            ["Recent bytes per ball", d.averageBytes],
-            ["Est. payload per hour", mb(d.dailyPayload / 24)],
-            ["Est. payload per day", mb(d.dailyPayload)],
-            ["Eligible after 90 days (dry run)", d.archiveDryRun.n],
-          ],
-        ) +
-        "<p>Backup file · " +
-        esc(d.backup || "Unavailable") +
-        "</p>";
-    })
-    .catch(() => {});

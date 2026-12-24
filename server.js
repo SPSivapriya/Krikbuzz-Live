@@ -1,6 +1,6 @@
-import { setup, encode, json, historyRoutes } from "./records.js";
+import { record, historyRoutes } from "./records.js";
 import express from "express";
-import { DatabaseSync } from "node:sqlite";
+import { pool, get, all, run, tx, lock } from "./db.js";
 import { WebSocketServer } from "ws";
 import { randomBytes, scrypt, timingSafeEqual, createHash } from "node:crypto";
 import { promisify } from "node:util";
@@ -12,59 +12,47 @@ const env = process.env,
   app = express(),
   http = createServer(app),
   ws = new WebSocketServer({ server: http, path: "/ws", maxPayload: 4096 });
-const db = new DatabaseSync(env.DB || "match.sqlite");
-db.exec(`PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL;
-CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY,email TEXT UNIQUE,name TEXT,hash TEXT,salt TEXT,role TEXT);
-CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,uid INT,expiry INT);
-CREATE TABLE IF NOT EXISTS balls(seq INTEGER PRIMARY KEY,data TEXT);
-CREATE TABLE IF NOT EXISTS picks(uid INT,innings INT,over INT,bucket TEXT,points INT,PRIMARY KEY(uid,innings,over));
-CREATE TABLE IF NOT EXISTS chat(id INTEGER PRIMARY KEY,name TEXT,text TEXT);
-CREATE TABLE IF NOT EXISTS limits(uid INT,t INT);
-CREATE TABLE IF NOT EXISTS summaries(i INTEGER PRIMARY KEY,data TEXT);
-CREATE TABLE IF NOT EXISTS subs(endpoint TEXT PRIMARY KEY,data TEXT);
-CREATE TABLE IF NOT EXISTS config(id INTEGER PRIMARY KEY,data TEXT);`);
-const record = await setup(db);
-const get = (q, ...p) => db.prepare(q).get(...p),
-  all = (q, ...p) => db.prepare(q).all(...p),
-  run = (q, ...p) => db.prepare(q).run(...p);
-function tx(fn) {
-  db.exec("BEGIN IMMEDIATE");
-  try {
-    let v = fn();
-    db.exec("COMMIT");
-    return v;
-  } catch (e) {
-    db.exec("ROLLBACK");
-    throw e;
-  }
-}
-const parse = (row) => row && JSON.parse(json(row)),
-  state = () =>
-    parse(get("select data from balls order by seq desc limit 1"))?.score ||
-    fresh();
+const parse = (row) => row?.data,
+  json = (row) => JSON.stringify(row.data);
+const state = async () =>
+  (
+    await get(
+      "select data from balls where stream='demo' order by seq desc limit 1",
+    )
+  )?.data.score || fresh();
 const board = () =>
   all(
-    "select users.id,name,sum(points) points from picks join users on uid=users.id where points>=0 group by uid order by points desc,users.id",
+    "select users.id,name,sum(points)::bigint points from picks join users on uid=users.id where points>=0 group by users.id order by points desc,users.id",
   );
-const history = () =>
-  all("select * from chat order by id desc limit 50").reverse();
-const vapid = tx(() => {
-  run(
-    "insert or ignore into config values(1,?)",
-    JSON.stringify(push.generateVAPIDKeys()),
+const history = async () =>
+  (
+    await all(
+      "select id,name,text from chat where stream='demo' order by id desc limit 50",
+    )
+  ).reverse();
+const vapid = await tx(async () => {
+  await lock();
+  await run(
+    "insert into config values(1,?) on conflict do nothing",
+    push.generateVAPIDKeys(),
   );
-  return parse(get("select data from config"));
+  return parse(await get("select data from config where id=1"));
 });
 push.setVapidDetails(
   env.CONTACT || "mailto:admin@example.org",
   vapid.publicKey,
   vapid.privateKey,
 );
-let pub;
+let pub, sub;
+const instance = randomBytes(16).toString("hex");
 function deliver(m) {
   for (let c of ws.clients)
     if (c.readyState === 1) {
-      if (c.replay && m.type === "ball") continue;
+      if (m.type === "ball" && m.seq > c.last + 1 && !c.replay) c.catchup();
+      if (c.replay && m.type === "ball") {
+        c.watermark = Math.max(c.watermark, m.seq);
+        continue;
+      }
       if (c.bufferedAmount > 4e6) c.terminate();
       else if (m.type !== "ball" || m.seq > c.last) {
         if (m.type === "ball") c.last = m.seq;
@@ -76,52 +64,65 @@ function emit(m) {
   deliver(m);
   if (pub?.isReady)
     pub
-      .publish("krikbuzz", JSON.stringify({ pid: process.pid, m }))
+      .publish("krikbuzz", JSON.stringify({ pid: instance, m }))
       .catch(console.error);
 }
 if (env.REDIS_URL) {
   pub = createClient({ url: env.REDIS_URL });
-  let sub = pub.duplicate();
+  sub = pub.duplicate();
   for (let r of [pub, sub]) {
     r.on("error", console.error);
     await r.connect();
   }
   await sub.subscribe("krikbuzz", (raw) => {
     let { pid, m } = JSON.parse(raw);
-    if (pid !== process.pid) deliver(m);
+    if (pid !== instance) deliver(m);
   });
 }
 ws.on("connection", (c, r) => {
   let q = new URL(r.url, "http://localhost").searchParams;
   c.last = Number(q.get("since"));
+  c.on("error", () => c.terminate());
   if (
     q.get("matchId") !== "demo" ||
     !Number.isSafeInteger(c.last) ||
-    c.last < 0 ||
-    c.last > state().seq
+    c.last < 0
   )
-    return c.close(1008, "Invalid match or cursor");
+    return c.close(1008, "Invalid cursor");
   c.alive = true;
   c.on("pong", () => (c.alive = true));
-  c.on("error", () => c.terminate());
-  c.replay = true;
-  function drain() {
-    if (c.readyState !== 1) return;
-    if (c.bufferedAmount > 500000) return setTimeout(drain, 40);
-    let rows = all(
-      "select seq,data from balls where seq>? order by seq limit 100",
-      c.last,
-    );
-    for (let row of rows) {
-      c.send(json(row));
-      c.last = row.seq;
+  c.watermark = 0;
+  c.catchup = async () => {
+    c.replay = true;
+    try {
+      const high = (await state()).seq;
+      if (c.last > high) return c.close(1008, "Invalid cursor");
+      c.watermark = Math.max(c.watermark, high);
+      while (c.readyState === 1 && c.last < c.watermark) {
+        if (c.bufferedAmount > 500000) {
+          await new Promise((r) => setTimeout(r, 40));
+          continue;
+        }
+        const rows = await all(
+          "select seq,data from balls where stream='demo' and seq>? and seq<=? order by seq limit 100",
+          c.last,
+          c.watermark,
+        );
+        if (!rows.length) throw Error("Missing delivery");
+        for (const row of rows) {
+          if (row.seq !== c.last + 1) throw Error("Sequence gap");
+          c.send(json(row));
+          c.last = row.seq;
+        }
+      }
+      c.replay = false;
+    } catch {
+      c.terminate();
     }
-    if (rows.length === 100) setImmediate(drain);
-    else c.replay = false;
-  }
-  drain();
+  };
+  c.catchup();
 });
-setInterval(() => {
+const heartbeat = setInterval(() => {
   for (let c of ws.clients) {
     if (!c.alive) c.terminate();
     else {
@@ -168,7 +169,11 @@ async function enrich(b) {
   if (!v || v.length > 100 || /[\d\n<>]/.test(v)) return;
   b.commentary = v;
   b.ai = true;
-  run("update balls set data=? where seq=?", encode(b), seq);
+  await run(
+    "update balls set data=data || ?::jsonb where stream='demo' and seq=?",
+    { commentary: v, ai: true },
+    seq,
+  );
   emit({ type: "commentary", seq, commentary: v, ai: true });
 }
 async function summarize(s) {
@@ -184,49 +189,60 @@ async function summarize(s) {
       : "012"),
   ].map((i) => lines[i]);
   let m = { type: "innings_summary", innings: s.innings, highlights };
-  run(
-    "insert or replace into summaries values(?,?)",
+  await run(
+    "insert into summaries values(?,?) on conflict(i) do update set data=excluded.data",
     s.innings,
     JSON.stringify(m),
   );
   emit(m);
 }
-function tick() {
-  let b = tx(() => {
-    let s = state();
+async function tick(auto = false) {
+  let b = await tx(async () => {
+    await lock();
+    let s = await state();
+    if (auto && s.seq) {
+      const last = await get(
+        "select (data->>'time')::bigint t from balls where stream='demo' and seq=?",
+        s.seq,
+      );
+      if (Date.now() - last.t < 1500) return null;
+    }
     if (s.done) s = next(s);
     let b = advance(s);
-    run("insert into balls(seq,data) values(?,?)", b.seq, encode(b));
-    record(b);
-    if (b.complete || s.done)
-      for (let p of all(
-        "select * from picks where innings=? and points is null",
+    await record(b);
+    if (b.complete) {
+      const actual = bucket(b.total);
+      await run(
+        `update picks set points=case bucket when '0-5' then ?::int when '6-10' then ?::int else ?::int end where innings=? and "over"=? and points is null`,
+        points("0-5", actual),
+        points("6-10", actual),
+        points("11+", actual),
         s.innings,
-      )) {
-        if (p.over === b.over || s.done)
-          run(
-            "update picks set points=? where uid=? and innings=? and over=?",
-            b.complete && p.over === b.over
-              ? points(p.bucket, bucket(b.total))
-              : -1,
-            p.uid,
-            p.innings,
-            p.over,
-          );
-      }
+        b.over,
+      );
+    }
+    if (s.done)
+      await run(
+        "update picks set points=-1 where innings=? and points is null",
+        s.innings,
+      );
     return b;
   });
+  if (!b) return;
   emit(b);
-  if (b.complete || b.score.done) emit({ type: "leaderboard", rows: board() });
+  if (b.complete || b.score.done)
+    emit({ type: "leaderboard", rows: await board() });
   if (b.score.done) summarize(b.score).catch(console.error);
   if (key) enrich(b).catch(console.error);
   if (b.wicket)
-    for (let row of all("select * from subs"))
+    for (let row of await all("select * from subs"))
       push
         .sendNotification(parse(row), b.commentary, { TTL: 30 })
         .catch((e) => {
           if ([404, 410].includes(e.statusCode))
-            run("delete from subs where endpoint=?", row.endpoint);
+            run("delete from subs where endpoint=?", row.endpoint).catch(
+              console.error,
+            );
         });
   return b;
 }
@@ -241,12 +257,22 @@ for (let [url, file] of Object.entries({
   "in.svg": "flag-icons/flags/4x3/in.svg",
   "au.svg": "flag-icons/flags/4x3/au.svg",
 }))
-  app.get("/" + url, (r, res) => res.sendFile(file, { root: "node_modules" }));
+  app.get("/" + url, async (r, res) =>
+    res.sendFile(file, { root: "node_modules" }),
+  );
 const err = (res, status, error) => res.status(status).json({ error });
 const digest = (t) => createHash("sha256").update(t).digest("hex"),
   random = () => randomBytes(32).toString("hex");
 const str = (v) => (typeof v === "string" ? v.trim() : "");
-app.get("/api/health", (r, res) => res.json({ status: "ok" }));
+app.get("/api/ready", async (r, res) => {
+  try {
+    await get("select seq from balls limit 1");
+    res.json({ status: "ok" });
+  } catch {
+    res.status(503).json({ status: "unavailable" });
+  }
+});
+app.get("/api/health", async (r, res) => res.json({ status: "ok" }));
 app.post(["/api/auth/signup", "/api/auth/login"], async (r, res) => {
   let { email, name, password } = r.body || {};
   email = str(email).toLowerCase();
@@ -258,27 +284,29 @@ app.post(["/api/auth/signup", "/api/auth/login"], async (r, res) => {
     password.length > 128
   )
     return err(res, 400, "Enter an email and an 8–128 character password.");
-  let u = get("select * from users where email=?", email),
+  let u = await get("select * from users where email=?", email),
     salt = u?.salt || random(),
     hash = await promisify(scrypt)(password, salt, 64);
   if (r.path.endsWith("signup")) {
     if (!name || name.length > 32)
       return err(res, 400, "Name must be 1–32 characters");
     if (
-      !run(
-        "insert or ignore into users(email,name,hash,salt,role) values(?,?,?,?,'fan')",
-        email,
-        name,
-        hash,
-        salt,
-      ).changes
+      !(
+        await run(
+          "insert into users(email,name,hash,salt,role) values(?,?,?,?,'fan') on conflict(email) do nothing",
+          email,
+          name,
+          hash,
+          salt,
+        )
+      ).rowCount
     )
       return err(res, 409, "Email already registered");
-    u = get("select * from users where email=?", email);
+    u = await get("select * from users where email=?", email);
   } else if (!u || !timingSafeEqual(hash, Buffer.from(u.hash)))
     return err(res, 401, "Invalid login");
   let token = random();
-  run(
+  await run(
     "insert into sessions values(?,?,?)",
     digest(token),
     u.id,
@@ -287,28 +315,28 @@ app.post(["/api/auth/signup", "/api/auth/login"], async (r, res) => {
   res.json({ token, user: { id: u.id, name: u.name, email, role: u.role } });
 });
 if (process.argv[2] === "promote") {
-  const result = run(
+  const result = await run(
     "update users set role='admin' where email=?",
     str(process.argv[3]).toLowerCase(),
   );
-  console.log(result.changes ? "Admin role granted" : "Account not found");
-  process.exit(result.changes ? 0 : 1);
+  console.log(result.rowCount ? "Admin role granted" : "Account not found");
+  process.exit(result.rowCount ? 0 : 1);
 }
-app.get("/api/matches", (r, res) =>
-  res.json({ matches: [{ id: "demo", ...state() }] }),
+app.get("/api/matches", async (r, res) =>
+  res.json({ matches: [{ id: "demo", ...(await state()) }] }),
 );
 const base = "/api/matches/demo";
-app.get(base + "/balls", (r, res) => {
+app.get(base + "/balls", async (r, res) => {
   let n = Number(r.query.since || 0);
   if (!Number.isSafeInteger(n) || n < 0) return err(res, 400, "Invalid cursor");
   res.type("json");
   res.write('{"balls":[');
   let sep = "";
-  const end = state().seq;
-  function drain() {
+  const end = (await state()).seq;
+  async function drain() {
     if (res.destroyed) return;
-    const batch = all(
-      "select seq,data from balls where seq>? and seq<=? order by seq limit 100",
+    const batch = await all(
+      "select seq,data from balls where stream='demo' and seq>? and seq<=? order by seq limit 100",
       n,
       end,
     );
@@ -317,37 +345,50 @@ app.get(base + "/balls", (r, res) => {
       let ok = res.write(sep + json(row));
       sep = ",";
       if (!ok) {
-        res.once("drain", drain);
+        res.once("drain", resume);
         return;
       }
     }
-    if (batch.length === 100) return setImmediate(drain);
+    if (batch.length === 100) return setImmediate(resume);
     res.end("]}");
   }
-  drain();
+  function resume() {
+    drain().catch(() => res.destroy());
+  }
+  resume();
 });
-app.get(base + "/leaderboard", (r, res) => res.json({ leaderboard: board() }));
-app.get(base + "/chat", (r, res) => res.json({ messages: history() }));
-app.use((r, res, next) => {
-  r.user = get(
+app.get(base + "/leaderboard", async (r, res) =>
+  res.json({ leaderboard: await board() }),
+);
+app.get(base + "/chat", async (r, res) =>
+  res.json({ messages: await history() }),
+);
+app.use(async (r, res, next) => {
+  r.user = await get(
     "select users.id,name,role from sessions join users on uid=users.id where token=? and expiry>?",
     digest(r.headers.authorization?.match(/^Bearer (.+)$/)?.[1] || ""),
     Date.now(),
   );
   next();
 });
-const historicalAnswer = historyRoutes(app, db, get, all);
-app.get(base, (r, res) =>
+const historicalAnswer = historyRoutes(app);
+app.get(base, async (r, res) =>
   res.json({
-    balls: all("select data from balls order by seq desc limit 80")
+    balls: (
+      await all(
+        "select data from balls where stream='demo' order by seq desc limit 80",
+      )
+    )
       .reverse()
       .map(parse),
-    messages: history(),
-    rows: board(),
-    summary: parse(get("select data from summaries order by i desc limit 1")),
+    messages: await history(),
+    rows: await board(),
+    summary: parse(
+      await get("select data from summaries order by i desc limit 1"),
+    ),
     picks: r.user
-      ? all(
-          "select * from picks where uid=? order by innings desc,over desc limit 10",
+      ? await all(
+          'select * from picks where uid=? order by innings desc,"over" desc limit 10',
           r.user.id,
         )
       : [],
@@ -359,53 +400,64 @@ app.get(base, (r, res) =>
 app.use("/api", (r, res, next) =>
   r.user ? next() : err(res, 401, "Sign in to continue"),
 );
-app.post("/api/logout", (r, res) => {
-  run(
+app.post("/api/logout", async (r, res) => {
+  await run(
     "delete from sessions where token=?",
     digest(r.headers.authorization.slice(7)),
   );
   res.json({ ok: true });
 });
-app.post(base + "/simulate", (r, res) =>
-  r.user.role === "admin" ? res.json(tick()) : err(res, 403, "Admin only"),
+app.post(base + "/simulate", async (r, res) =>
+  r.user.role === "admin"
+    ? res.json(await tick())
+    : err(res, 403, "Admin only"),
 );
-app.post(base + "/predictions", (r, res) =>
-  tx(() => {
-    let { innings, over, bucket } = r.body || {},
-      s = state(),
-      target = Math.floor(s.legal / 6) + 1 + Number(s.started);
-    if (!["0-5", "6-10", "11+"].includes(bucket))
-      return err(res, 400, "Invalid bucket");
-    if (s.done || innings !== s.innings || over !== target || over > 5)
-      return err(res, 409, "Over unavailable");
+app.post(base + "/predictions", async (r, res) => {
+  const { innings, over, bucket } = r.body || {};
+  if (!["0-5", "6-10", "11+"].includes(bucket))
+    return err(res, 400, "Invalid bucket");
+  const reason = await tx(async () => {
+    await lock();
+    const s = await state();
+    const target = Math.floor(s.legal / 6) + 1 + Number(s.started);
     if (
-      !run(
-        "insert or ignore into picks values(?,?,?,?,NULL)",
-        r.user.id,
-        innings,
-        over,
-        bucket,
-      ).changes
+      !s.seq ||
+      s.done ||
+      innings !== s.innings ||
+      over !== target ||
+      over > 5
     )
-      return err(res, 409, "Already predicted");
-    res.json({ innings, over, bucket });
-  }),
-);
-
+      return "Over unavailable";
+    if (
+      !(
+        await run(
+          "insert into picks values(?,?,?,?,null) on conflict do nothing",
+          r.user.id,
+          innings,
+          over,
+          bucket,
+        )
+      ).rowCount
+    )
+      return "Already predicted";
+  });
+  return reason ? err(res, 409, reason) : res.json({ innings, over, bucket });
+});
 app.post(base + "/chat", async (r, res) => {
-  let text = str(r.body?.text),
-    now = Date.now(),
+  const text = str(r.body?.text),
     uid = r.user.id;
   if (!text || text.length > 300)
     return err(res, 400, "Write 1–300 characters");
   if (
-    !tx(() => {
-      run("delete from limits where t<=?", now - 10000);
-      if (get("select count(*) n from limits where uid=?", uid).n >= 5)
+    !(await tx(async () => {
+      await run("select id from users where id=? for update", uid);
+      const now = Date.now();
+      await run("delete from limits where uid=? and t<=?", uid, now - 10000);
+      if ((await get("select count(*) n from limits where uid=?", uid)).n >= 5)
         return false;
-      run("insert into limits values(?,?)", uid, now);
+      await run("insert into limits values(?,?)", uid, now);
       return true;
-    })
+    }))
   )
     return err(res, 429, "Wait 10 seconds before sending more");
   let verdict =
@@ -425,8 +477,14 @@ app.post(base + "/chat", async (r, res) => {
       : err(res, 503, "Moderation unavailable");
   let m = {
     type: "chat",
-    id: run("insert into chat(name,text) values(?,?)", r.user.name, text)
-      .lastInsertRowid,
+    id: (
+      await get(
+        "insert into chat(name,text,uid) values(?,?,?) returning id",
+        r.user.name,
+        text,
+        uid,
+      )
+    ).id,
     name: r.user.name,
     text,
   };
@@ -436,9 +494,9 @@ app.post(base + "/chat", async (r, res) => {
 app.post(base + "/ask", async (r, res) => {
   let q = str(r.body?.question);
   if (!q || q.length > 300) return err(res, 400, "Ask a shorter question");
-  let answer = historicalAnswer(q);
+  let answer = await historicalAnswer(q);
   if (answer) return res.json({ answer });
-  let f = facts(state()),
+  let f = facts(await state()),
     k = await ai(
       "Choose one key that fully answers this current innings question. Return only the key. If uncertain return unknown.",
       { q, f },
@@ -465,7 +523,7 @@ app.post(base + "/ask", async (r, res) => {
                     : "unknown";
   res.json({ answer: f[k] });
 });
-app.post(base + "/push", (r, res) => {
+app.post(base + "/push", async (r, res) => {
   let p = r.body;
   if (
     !/^https:\/\/(fcm\.googleapis\.com|[a-z0-9.-]+\.notify\.windows\.com|updates\.push\.services\.mozilla\.com|[a-z0-9.-]*push\.apple\.com)\//i.test(
@@ -474,24 +532,47 @@ app.post(base + "/push", (r, res) => {
     !p.keys
   )
     return err(res, 400, "Unsupported push service");
-  run("insert or replace into subs values(?,?)", p.endpoint, JSON.stringify(p));
+  await run(
+    "insert into subs values(?,?) on conflict(endpoint) do update set data=excluded.data",
+    p.endpoint,
+    JSON.stringify(p),
+  );
   res.json({ ok: true });
 });
 app.use((e, r, res, n) => {
-  console.error(e.message);
+  console.error(e.code || e.name);
+  if (res.headersSent) return res.destroy();
   err(res, e.status || 500, "Request failed");
 });
+let timer;
 if (env.FOLLOWER !== "1") {
-  if (!state().seq) tick();
+  if (!(await state()).seq) await tick(true);
   if (env.MANUAL !== "1")
-    setInterval(() => {
-      try {
-        tick();
-      } catch (e) {
-        console.error(e);
-      }
-    }, 2000);
+    timer = setInterval(
+      () => tick(true).catch((e) => console.error("Tick failed", e.code)),
+      2000,
+    );
 }
+async function shutdown() {
+  clearInterval(timer);
+  clearInterval(heartbeat);
+  for (const c of ws.clients) c.terminate();
+  http.close(async () => {
+    sub?.destroy();
+    pub?.destroy();
+    await pool.end();
+  });
+}
+process.once("SIGTERM", shutdown);
+process.once("SIGINT", shutdown);
+ws.once("error", (error) => {
+  if (error.code !== "EADDRINUSE") throw error;
+  console.error(
+    `Port ${env.PORT || 5000} is already in use. Stop the existing server before running npm start again.`,
+  );
+  process.exitCode = 1;
+  shutdown();
+});
 http.listen(Number(env.PORT || 5000), () =>
   console.log("Krikbuzz Live http://localhost:" + (env.PORT || 5000)),
 );

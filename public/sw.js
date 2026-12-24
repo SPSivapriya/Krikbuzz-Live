@@ -1,4 +1,4 @@
-const cache = "krik-history-2";
+const cache = "krik-pg-1";
 self.oninstall = (e) =>
   e.waitUntil(
     caches
