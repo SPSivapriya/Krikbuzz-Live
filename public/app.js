@@ -1,10 +1,105 @@
+import { compact, fixtureId, celebration } from "./analytics.js";
+import { showAnalytics } from "./analytics-view.js";
 const $ = (id) => document.getElementById(id),
-  base = "/api/matches/demo",
   esc = (s) =>
     String(s)
       .replaceAll("&", "&amp;")
       .replaceAll("<", "&lt;")
       .replaceAll(">", "&gt;");
+const feeds = ["demo", "odi-live", "test-live"];
+let selected = new URLSearchParams(location.search).get("match");
+if (!feeds.includes(selected)) selected = "demo";
+let base = "/api/matches/" + selected,
+  epoch = 0,
+  retry;
+const cards = new Map();
+function updateCard(id, s, x) {
+  if (!feeds.includes(id) || !s?.seq || s.seq < (cards.get(id)?.seq || 0))
+    return;
+  cards.set(id, s);
+  const side = s.sides || ["India", "Australia"],
+    other = side.find((n) => n !== s.team);
+  const test = s.format === "Test",
+    left = test ? 2700 - s.elapsed - s.legal : (s.maxOvers || 5) * 6 - s.legal;
+  const line =
+    s.result ||
+    (s.done
+      ? "Innings break"
+      : s.target
+        ? clubs[s.team][0] + " need " + (s.target - s.runs) + " from " + left
+        : test
+          ? "Day " + s.day + " · Session " + s.session
+          : s.team + " batting");
+  const teamLine = (name, v) =>
+    '<span class="scoreline"><img alt="" src="/' +
+    clubs[name][1] +
+    '.svg">' +
+    esc(name) +
+    (v
+      ? "<b>" +
+        v.runs +
+        "/" +
+        v.wickets +
+        "</b><small>(" +
+        v.overs +
+        ")</small>"
+      : '<small style="margin-left:auto">Yet to bat</small>') +
+    "</span>";
+  const el = $(id);
+  el.dataset.seq = s.seq;
+  el.innerHTML =
+    '<span class="mark"><b>' +
+    esc(s.format || "T5") +
+    "</b> SIMULATED <i>LIVE</i></span>" +
+    teamLine(s.team, s) +
+    teamLine(other, s.previous) +
+    '<span class="line">' +
+    esc(line) +
+    ([4, 6, "W"].includes(x)
+      ? '<b class="event ' +
+        (x === "W" ? "out" : "") +
+        '">' +
+        (x === "W" ? "OUT" : x) +
+        "</b>"
+      : "<b>CRR " + s.rate + "</b>") +
+    "</span>";
+}
+function choose(id) {
+  if (selected === id) return;
+  if (socket) {
+    socket.onclose = null;
+    socket.onmessage = null;
+    socket.onopen = null;
+    socket.close();
+  }
+  clearTimeout(retry);
+  selected = id;
+  base = "/api/matches/" + id;
+  history.replaceState(null, "", "?match=" + id);
+  data = null;
+  balls = [];
+  resetAnalytics();
+  connected = false;
+  $("prediction").dataset.text = "";
+  $("summary").hidden = true;
+  $("ask").reset();
+  $("chat").reset();
+  $("answer").textContent = "";
+  $("content").hidden = true;
+  $("loader").hidden = false;
+  $("status").textContent = "Connecting";
+  $("loader").querySelector("p").textContent = "Opening match…";
+  start();
+}
+for (const id of feeds) {
+  const btn = document.createElement("button");
+  btn.className = "matchCard";
+  btn.id = id;
+  btn.textContent = "Loading scores…";
+  btn.onclick = () => choose(id);
+  $("cards").append(btn);
+}
+
 function ground() {
   let c = $("stadium"),
     g = c.getContext("2d");
@@ -127,35 +222,77 @@ function render() {
   if (!s) return;
   $("content").hidden = false;
   $("loader").hidden = true;
-  let team = (india, v, dim) =>
+  let team = (name, v, dim) =>
     '<div class="team ' +
     (dim ? "dim" : "") +
     '"><img alt="" src="' +
-    (india ? "in" : "au") +
+    clubs[name][1] +
     '.svg"><b>' +
-    (india ? "IND" : "AUS") +
+    clubs[name][0] +
     "</b><strong>" +
     (v ? v.runs + "/" + v.wickets : "Yet to bat") +
     "</strong><small>" +
     (v ? "(" + v.overs + " ov)" : "") +
     "</small></div>";
+  const sides = s.sides || ["India", "Australia"],
+    format = s.format || "T5",
+    ordinal = s.ordinal || (s.innings % 2 ? 1 : 2);
+  const test = format === "Test",
+    left = test ? 2700 - s.elapsed - s.legal : (s.maxOvers || 5) * 6 - s.legal;
+  $("fixtureTitle").textContent = sides.join(" vs ");
+  $("pair").textContent = sides.map((t) => clubs[t][0]).join(" vs ");
+  $("format").textContent =
+    format +
+    (test
+      ? " · Day " + s.day + " · Session " + s.session
+      : " · " + (s.maxOvers || 5) + " overs");
   $("score").innerHTML =
-    team(s.innings % 2, s, false) + team(!(s.innings % 2), s.previous, true);
-  $("situation").textContent = s.done
-    ? s.target
-      ? s.runs >= s.target
-        ? "Australia win"
-        : s.runs === s.target - 1
-          ? "Match tied"
-          : "India win"
-      : "Innings break"
-    : s.target
-      ? "Australia need " +
-        (s.target - s.runs) +
-        " from " +
-        (30 - s.legal) +
-        " balls"
-      : "India batting • First innings";
+    team(s.team, s, false) +
+    team(
+      sides.find((n) => n !== s.team),
+      s.previous,
+      true,
+    );
+  const lead =
+    s.lead === 0
+      ? "Scores level"
+      : s.team + (s.lead > 0 ? " lead by " : " trail by ") + Math.abs(s.lead);
+  $("situation").textContent =
+    s.result ||
+    (s.done
+      ? s.declared
+        ? "Declared"
+        : "Innings break"
+      : s.target
+        ? s.team + " need " + (s.target - s.runs) + " from " + left + " balls"
+        : test && ordinal > 1
+          ? lead
+          : s.team + " batting • Innings " + ordinal);
+  $("fixture").textContent =
+    "Match " +
+    (s.matchId || Math.ceil(s.innings / 2)) +
+    " · Innings " +
+    ordinal +
+    (s.freeHit && !s.done ? " · Free hit" : "");
+  $("upnext").textContent =
+    "CRR " +
+    s.rate +
+    " · " +
+    (s.done ? "Innings closed" : left + " balls left");
+  $("past").textContent = (s.history || [])
+    .map(
+      (i, n) =>
+        n +
+        1 +
+        ". " +
+        i.team +
+        " " +
+        i.runs +
+        "/" +
+        i.wickets +
+        (i.declared ? " dec" : ""),
+    )
+    .join("   ·   ");
   let last = balls.at(-1),
     recent = balls.filter(
       (b) => b.innings === s.innings && b.over === last.over,
@@ -165,7 +302,11 @@ function render() {
     dot("-").repeat(6 - recent.filter((b) => b.legal).length);
   $("total").textContent = last.total + " runs";
   $("rates").textContent =
-    "CRR   " + s.rate + "    |    " + (30 - s.legal) + " balls left";
+    "CRR   " +
+    s.rate +
+    "    |    " +
+    left +
+    (test ? " balls in match" : " balls left");
   $("account").textContent = data.user?.name || "Sign in";
   $("foot").textContent =
     "Krikbuzz Live • Simulated cricket • " +
@@ -173,81 +314,137 @@ function render() {
   showFeed();
   predict();
 }
-function showFeed() {
-  let s = latest(),
-    list = balls.filter((b) => b.innings === s.innings).reverse();
-  $("feed").innerHTML =
-    mode === "feed"
-      ? balls
-          .slice(-30)
-          .reverse()
-          .map(
-            (b) =>
-              '<div class="row"><time>' +
-              (b.over - 1) +
-              "." +
-              b.ball +
-              "</time>" +
-              dot(b.x) +
-              "<div><b>" +
-              b.bowler +
-              " to " +
-              b.batter +
-              "</b><p>" +
-              (b.ai ? "✦ " : "") +
-              esc(b.commentary) +
-              "</p></div></div>",
-          )
-          .join("")
-      : mode === "card"
-        ? '<div class="row"><div><b>' +
-          s.team +
-          "</b></div>R　 B　 4s　6s</div>" +
-          s.players
-            .map(
-              (p, i) =>
-                '<div class="row"><div>' +
-                p.name +
-                (p.out ? " · out" : s.pair.includes(i) && !s.done ? " *" : "") +
-                "</div>" +
-                [p.r, p.b, p.f, p.s].join("　　 ") +
-                "</div>",
-            )
-            .join("")
-        : '<div class="pad">' +
-          [...new Set(list.map((b) => b.over))]
-            .map(
-              (i) =>
-                "<p>Over " +
-                i +
-                " · " +
-                list.find((b) => b.over === i).total +
-                " runs</p><br>" +
-                list
-                  .filter((b) => b.over === i)
-                  .reverse()
-                  .map((b) => dot(b.x))
-                  .join(" "),
-            )
-            .join("<br><br>") +
-          "</div>";
+let analytics = null,
+  pending = null,
+  analyticsError = "",
+  chosenInnings = null,
+  trackedFixture = null;
+function resetAnalytics() {
+  analytics = null;
+  pending = null;
+  analyticsError = "";
+  chosenInnings = null;
+  trackedFixture = null;
+  $("feed").replaceChildren();
 }
-document.querySelectorAll(".tabs button").forEach(
-  (btn) =>
-    (btn.onclick = () => {
-      document.querySelector(".active").classList.remove("active");
-      btn.classList.add("active");
-      mode = btn.dataset.mode;
+function ensureAnalytics() {
+  const id = fixtureId(latest());
+  if (!id || analytics?.matchId === id || pending?.id === id || analyticsError)
+    return;
+  trackedFixture = id;
+  const task = { id, version: epoch, events: new Map() };
+  pending = task;
+  api(base + "/analytics?matchId=" + id)
+    .then((d) => {
+      if (
+        pending !== task ||
+        epoch !== task.version ||
+        fixtureId(latest()) !== id
+      )
+        return;
+      const map = new Map(d.balls.map((b) => [b.seq, b]));
+      for (const b of task.events.values()) map.set(b.seq, b);
+      analytics = {
+        ...d,
+        balls: [...map.values()].sort((a, b) => a.seq - b.seq),
+      };
+      pending = null;
+      if (mode !== "feed") showFeed();
+    })
+    .catch(() => {
+      if (pending !== task || epoch !== task.version) return;
+      pending = null;
+      analyticsError = "Full scorecard unavailable. Reconnect or retry.";
+      if (mode !== "feed") showFeed();
+    });
+}
+function noteAnalytics(b) {
+  const id = fixtureId(b.score);
+  if (trackedFixture !== null && trackedFixture !== id) resetAnalytics();
+  if (pending?.id === id) pending.events.set(b.seq, compact(b));
+  if (analytics?.matchId === id && b.seq > analytics.balls.at(-1)?.seq)
+    analytics.balls.push(compact(b));
+}
+function showFeed() {
+  let s = latest();
+  if (!s) return;
+  const root = $("feed");
+  if (mode === "feed") {
+    root.classList.remove("advanced-feed");
+    root.innerHTML = balls
+      .filter((b) => b.innings === s.innings)
+      .slice(-30)
+      .reverse()
+      .map(
+        (b) =>
+          '<div class="row"><time>' +
+          (b.over - 1) +
+          "." +
+          b.ball +
+          "</time>" +
+          dot(b.x) +
+          "<div><b>" +
+          esc(b.bowler) +
+          " to " +
+          esc(b.batter) +
+          "</b><p>" +
+          (b.ai ? "✦ " : "") +
+          esc(b.commentary) +
+          "</p></div></div>",
+      )
+      .join("");
+    return;
+  }
+  root.classList.add("advanced-feed");
+  if (analytics?.matchId !== fixtureId(s)) {
+    ensureAnalytics();
+    root.innerHTML = analyticsError
+      ? '<div class="stat-empty"><p>' +
+        analyticsError +
+        '</p><button id="retry-stats">Retry</button></div>'
+      : '<div class="stat-empty" role="status"><img src="ball.svg" alt="" width="36"><p>Loading full match scorecard…</p></div>';
+    if ($("retry-stats"))
+      $("retry-stats").onclick = () => {
+        analyticsError = "";
+        showFeed();
+      };
+    return;
+  }
+  showAnalytics(
+    root,
+    mode,
+    analytics,
+    chosenInnings,
+    s,
+    (id) => {
+      chosenInnings = id;
       showFeed();
-    }),
-);
+    },
+    dot,
+  );
+}
+document.querySelectorAll(".tabs button").forEach((btn) => {
+  btn.setAttribute("aria-pressed", String(btn.classList.contains("active")));
+  btn.onclick = () => {
+    document.querySelectorAll(".tabs button").forEach((b) => {
+      b.classList.toggle("active", b === btn);
+      b.setAttribute("aria-pressed", String(b === btn));
+    });
+    mode = btn.dataset.mode;
+    $("feed").replaceChildren();
+    showFeed();
+  };
+});
 function predict() {
   let s = latest(),
     over = Math.floor(s.legal / 6) + 1 + Number(s.started),
     innings = s.innings,
     p = data.picks.find((v) => v.innings === innings && v.over === over);
   let text =
-    s.done || over > 5
+    s.done ||
+    (s.format === "Test"
+      ? s.elapsed + (over - 1) * 6 >= 2700
+      : over > (s.maxOvers || 5))
       ? "Predictions reopen next innings."
       : "How many runs in <b>over " +
         over +
@@ -285,6 +482,7 @@ function predict() {
         (btn.onclick = async () => {
           if (!signed()) return;
           try {
+            const version = epoch;
             data.picks.unshift(
               await api(base + "/predictions", {
                 over,
@@ -292,6 +490,7 @@ function predict() {
                 bucket: btn.textContent,
               }),
             );
+            if (version !== epoch) return;
             predict();
             toast("Prediction submitted");
           } catch (e) {
@@ -323,7 +522,7 @@ function panels() {
   if (data.summary) {
     $("summary").hidden = false;
     $("summary").innerHTML =
-      "<h2>Innings " +
+      "<h2>Series innings " +
       data.summary.innings +
       ' highlights</h2><div class="pad">' +
       data.summary.highlights.map((t) => "<p>" + esc(t) + "</p>").join("") +
@@ -332,12 +531,29 @@ function panels() {
   lucide.createIcons();
 }
 function save() {
-  localStorage.score = JSON.stringify(balls);
+  localStorage["score:" + selected] = JSON.stringify(balls);
 }
 async function start() {
+  const version = ++epoch;
+  resetAnalytics();
+  for (const id of feeds) $(id).setAttribute("aria-pressed", id === selected);
+  if (!cards.size)
+    $("cards").scrollLeft = $(selected).offsetLeft - $("demo").offsetLeft;
+  const refresh = () =>
+    api("/api/matches")
+      .then((d) => {
+        if (version === epoch) for (const m of d.matches) updateCard(m.id, m);
+      })
+      .catch(() => {});
+  refresh();
+
   try {
     let previous = latest()?.seq;
-    data = await api(base);
+    const snapshot = await api(base);
+    if (version !== epoch) return;
+    data = snapshot;
+    updateCard(selected, data.balls.at(-1)?.score);
+    if (!snapshot.balls.length) throw Error("Waiting for first ball");
     if (!previous || previous > data.balls.at(-1)?.seq) {
       balls = data.balls;
       previous = 0;
@@ -352,32 +568,41 @@ async function start() {
     socket = new WebSocket(
       (location.protocol === "https:" ? "wss://" : "ws://") +
         location.host +
-        "/ws?matchId=demo&since=" +
+        "/ws?cards=1&matchId=" +
+        selected +
+        "&since=" +
         (previous || latest()?.seq || 0),
     );
     socket.onopen = () => {
       connected = true;
+      $("cards").classList.remove("waiting");
+      refresh();
       $("status").textContent = "● Connected";
       $("live").textContent = "● LIVE";
     };
     socket.onclose = offline;
     socket.onmessage = (e) => {
       let m = JSON.parse(e.data);
+      if (m.type === "card" || m.type === "ball")
+        updateCard(m.stream || selected, m.score, m.x);
       if (m.type === "ball") {
         if (m.seq <= latest()?.seq) return;
         if (m.seq !== latest().seq + 1) {
           socket.close();
           return;
         }
+        const previousScore = latest();
         balls.push(m);
+        noteAnalytics(m);
         balls = balls.slice(-80);
         render();
         save();
         let d = $("recent").querySelectorAll(".ball:not(.blank)");
         d[d.length - 1]?.classList.add("pop");
-        if ([4, 6, "W"].includes(m.x) && Date.now() - m.time < 2000) {
-          let el = $("impact");
-          el.textContent = m.wicket ? "OUT!" : m.x + "!";
+        const event = celebration(m, previousScore);
+        if (event && Date.now() - m.time < 2000) {
+          const el = $("impact");
+          el.textContent = event;
           el.className = "";
           void el.offsetWidth;
           el.className = "show";
@@ -386,7 +611,7 @@ async function start() {
         let b = balls.find((b) => b.seq === m.seq);
         if (b) {
           Object.assign(b, { commentary: m.commentary, ai: true });
-          showFeed();
+          if (mode === "feed") showFeed();
         }
       } else if (m.type === "chat") {
         data.messages.push(m);
@@ -396,6 +621,7 @@ async function start() {
         panels();
         api(base)
           .then((d) => {
+            if (version !== epoch) return;
             data.picks = d.picks;
             predict();
           })
@@ -407,10 +633,12 @@ async function start() {
     };
     save();
   } catch {
-    if (!data && localStorage.score) {
-      balls = JSON.parse(localStorage.score);
+    if (version !== epoch) return;
+    if (!data && localStorage["score:" + selected]) {
+      balls = JSON.parse(localStorage["score:" + selected]);
       data = { picks: [], rows: [], messages: [] };
       render();
+      updateCard(selected, latest());
       panels();
     }
     offline();
@@ -421,7 +649,8 @@ function offline() {
   $("status").textContent = "Offline · retrying";
   $("live").textContent = "SAVED";
   $("loader").querySelector("p").textContent = "Reconnecting to the ground…";
-  setTimeout(start, 1800);
+  $("cards").classList.add("waiting");
+  retry = setTimeout(start, 1800);
 }
 function signed() {
   if (!connected) {
@@ -485,15 +714,18 @@ for (let id of ["ask", "chat"])
     if (!signed()) return;
     let input = e.target.querySelector("input"),
       q = input.value;
+    const version = epoch;
     if (id === "ask") $("answer").textContent = "Checking the scorecard…";
     try {
       let j = await api(
         base + "/" + id,
         id === "chat" ? { text: q } : { question: q },
       );
+      if (version !== epoch) return;
       if (j.answer) $("answer").textContent = j.answer;
       input.value = "";
     } catch (e) {
+      if (version !== epoch) return;
       if (id === "ask") $("answer").textContent = e.message;
       else toast(e.message);
     }

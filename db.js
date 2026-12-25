@@ -81,6 +81,12 @@ export async function migrate() {
       );
       await run("insert into schema_versions values(1)");
     }
+    if (!(await get("select 1 from schema_versions where version=2"))) {
+      await run(
+        readFileSync(new URL("./migrations/002.sql", import.meta.url), "utf8"),
+      );
+      await run("insert into schema_versions values(2)");
+    }
   });
 }
 export async function verify() {
@@ -89,6 +95,9 @@ export async function verify() {
   );
   if (
     row.n !== row.latest ||
+    (await get(
+      "select stream from balls group by stream having count(*)<>max(seq)",
+    )) ||
     (await get(
       `select 1 from innings i left join balls b on b.innings_id=i.id and b.seq=i.last_seq where b.seq is null or (b.data->'score'->>'runs')::int<>i.runs or (b.data->'score'->>'wickets')::int<>i.wickets or (b.data->'score'->>'legal')::int<>i.legal limit 1`,
     ))

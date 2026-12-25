@@ -4,7 +4,17 @@ import { pool, get, all, run, tx, lock } from "./db.js";
 import { WebSocketServer } from "ws";
 import { randomBytes, scrypt, timingSafeEqual, createHash } from "node:crypto";
 import { promisify } from "node:util";
-import { fresh, next, advance, bucket, points, facts } from "./engine.js";
+import {
+  teams,
+  squad,
+  upgrade,
+  fresh,
+  next,
+  advance,
+  bucket,
+  points,
+  facts,
+} from "./engine.js";
 import * as push from "web-push";
 import { createClient } from "redis";
 import { createServer } from "node:http";
@@ -14,22 +24,63 @@ const env = process.env,
   ws = new WebSocketServer({ server: http, path: "/ws", maxPayload: 4096 });
 const parse = (row) => row?.data,
   json = (row) => JSON.stringify(row.data);
-const state = async () =>
+const formats = { demo: "T20", "odi-live": "ODI", "test-live": "Test" };
+const streams = Object.keys(formats);
+const latestBall = async (stream) =>
   (
     await get(
-      "select data from balls where stream='demo' order by seq desc limit 1",
+      "select data from balls where stream=? order by seq desc limit 1",
+      stream,
     )
-  )?.data.score || fresh();
-const board = () =>
+  )?.data;
+const state = async (stream) =>
+  upgrade((await latestBall(stream))?.score || fresh(formats[stream]));
+const board = (stream) =>
   all(
-    "select users.id,name,sum(points)::bigint points from picks join users on uid=users.id where points>=0 group by users.id order by points desc,users.id",
+    "select users.id,name,sum(points)::bigint points from picks join users on uid=users.id join innings i on i.id=picks.innings join matches m on m.id=i.match_id where points>=0 and m.stream=? group by users.id order by points desc,users.id",
+    stream,
   );
-const history = async () =>
+const history = async (stream) =>
   (
     await all(
-      "select id,name,text from chat where stream='demo' order by id desc limit 50",
+      "select id,name,text from chat where stream=? order by id desc limit 50",
+      stream,
     )
   ).reverse();
+const streamLock = (stream) =>
+  run("select pg_advisory_xact_lock(874622,?::int)", streams.indexOf(stream));
+// Serialize fixture changes across all writers. Normal deliveries only lock their stream.
+async function transition(stream, s) {
+  await lock();
+  const ids = await get(
+    "select coalesce((select max(id) from matches),0)+1 fixture,coalesce((select max(id) from innings),0)+1 inning",
+  );
+  if (s && !s.matchDone) return { ...next(s), innings: ids.inning };
+  const busy = new Set(s?.sides || []);
+  for (const id of streams)
+    if (id !== stream) {
+      const last = await latestBall(id);
+      if (last) for (const t of upgrade(last.score).sides) busy.add(t);
+    }
+  const available = teams.filter((t) => !busy.has(t));
+  if (s)
+    for (let j = available.length - 1; j > 0; j--) {
+      const k = Math.floor(Math.random() * (j + 1));
+      [available[k], available[j]] = [available[j], available[k]];
+    }
+  if (available.length < 2) throw Error("No available teams");
+  return fresh(
+    formats[stream],
+    ids.fixture,
+    ids.inning,
+    s?.seq || 0,
+    [],
+    available[0],
+    available.slice(0, 2),
+  );
+}
+if (!(await get("select 1 from schema_versions where version=2")))
+  throw Error("Three-stream update needs npm run db:migrate before npm start");
 const vapid = await tx(async () => {
   await lock();
   await run(
@@ -46,8 +97,59 @@ push.setVapidDetails(
 let pub, sub;
 const instance = randomBytes(16).toString("hex");
 function deliver(m) {
+  let summary, full;
+  if (m.type === "ball") {
+    const {
+      seq,
+      sides,
+      team,
+      format,
+      previous,
+      runs,
+      wickets,
+      legal,
+      overs,
+      maxOvers,
+      result,
+      done,
+      target,
+      elapsed,
+      day,
+      session,
+      rate,
+    } = m.score;
+    summary = JSON.stringify({
+      type: "card",
+      stream: m.stream,
+      x: m.x,
+      score: {
+        seq,
+        sides,
+        team,
+        format,
+        previous,
+        runs,
+        wickets,
+        legal,
+        overs,
+        maxOvers,
+        result,
+        done,
+        target,
+        elapsed,
+        day,
+        session,
+        rate,
+      },
+    });
+  }
   for (let c of ws.clients)
     if (c.readyState === 1) {
+      if (c.stream !== m.stream) {
+        if (c.cards && m.type === "ball" && c.bufferedAmount < 500000)
+          c.send(summary);
+        continue;
+      }
       if (m.type === "ball" && m.seq > c.last + 1 && !c.replay) c.catchup();
       if (c.replay && m.type === "ball") {
         c.watermark = Math.max(c.watermark, m.seq);
@@ -56,11 +158,12 @@ function deliver(m) {
       if (c.bufferedAmount > 4e6) c.terminate();
       else if (m.type !== "ball" || m.seq > c.last) {
         if (m.type === "ball") c.last = m.seq;
-        c.send(JSON.stringify(m));
+        c.send((full ??= JSON.stringify(m)));
       }
     }
 }
-function emit(m) {
+function emit(m, stream) {
+  m.stream = stream;
   deliver(m);
   if (pub?.isReady)
     pub
@@ -82,9 +185,11 @@ if (env.REDIS_URL) {
 ws.on("connection", (c, r) => {
   let q = new URL(r.url, "http://localhost").searchParams;
   c.last = Number(q.get("since"));
+  c.stream = q.get("matchId");
+  c.cards = q.get("cards") === "1";
   c.on("error", () => c.terminate());
   if (
-    q.get("matchId") !== "demo" ||
+    !streams.includes(c.stream) ||
     !Number.isSafeInteger(c.last) ||
     c.last < 0
   )
@@ -95,7 +200,7 @@ ws.on("connection", (c, r) => {
   c.catchup = async () => {
     c.replay = true;
     try {
-      const high = (await state()).seq;
+      const high = (await state(c.stream)).seq;
       if (c.last > high) return c.close(1008, "Invalid cursor");
       c.watermark = Math.max(c.watermark, high);
       while (c.readyState === 1 && c.last < c.watermark) {
@@ -104,7 +209,8 @@ ws.on("connection", (c, r) => {
           continue;
         }
         const rows = await all(
-          "select seq,data from balls where stream='demo' and seq>? and seq<=? order by seq limit 100",
+          "select seq,data from balls where stream=? and seq>? and seq<=? order by seq limit 100",
+          c.stream,
           c.last,
           c.watermark,
         );
@@ -160,7 +266,16 @@ async function ai(instruction, input) {
     return "";
   }
 }
+// Optional process-wide commentary budget. Chat moderation and questions stay independent.
+const perMinute = Number(env.COMMENTARY_PER_MINUTE || Infinity);
+const requests = [];
 async function enrich(b) {
+  if (Number.isFinite(perMinute)) {
+    const now = Date.now();
+    while (requests.length && requests[0] <= now - 60000) requests.shift();
+    if (requests.length >= perMinute) return;
+    requests.push(now);
+  }
   let { seq, batter, x, commentary } = b;
   let v = await ai(
     "Write a single brief cricket commentary line using only this delivery. No numbers, shot descriptions, locations or speculation. Under 85 characters.",
@@ -170,13 +285,14 @@ async function enrich(b) {
   b.commentary = v;
   b.ai = true;
   await run(
-    "update balls set data=data || ?::jsonb where stream='demo' and seq=?",
+    "update balls set data=data || ?::jsonb where stream=? and seq=?",
     { commentary: v, ai: true },
+    b.stream,
     seq,
   );
-  emit({ type: "commentary", seq, commentary: v, ai: true });
+  emit({ type: "commentary", seq, commentary: v, ai: true }, b.stream);
 }
-async function summarize(s) {
+async function summarize(s, stream) {
   let f = facts(s),
     lines = [f.score, f.top, f.sixes + " " + f.fours, f.rate, f.wickets];
   let choice = await ai(
@@ -194,21 +310,16 @@ async function summarize(s) {
     s.innings,
     JSON.stringify(m),
   );
-  emit(m);
+  emit(m, stream);
 }
-async function tick(auto = false) {
-  let b = await tx(async () => {
-    await lock();
-    let s = await state();
-    if (auto && s.seq) {
-      const last = await get(
-        "select (data->>'time')::bigint t from balls where stream='demo' and seq=?",
-        s.seq,
-      );
-      if (Date.now() - last.t < 1500) return null;
-    }
-    if (s.done) s = next(s);
-    let b = advance(s);
+async function tick(stream, auto = false) {
+  const b = await tx(async () => {
+    await streamLock(stream);
+    const prev = await latestBall(stream);
+    if (auto && prev && Date.now() - prev.time < 1450) return null;
+    let s = prev && upgrade(prev.score);
+    if (!s || s.done) s = await transition(stream, s);
+    const b = { ...advance(s), stream };
     await record(b);
     if (b.complete) {
       const actual = bucket(b.total);
@@ -229,15 +340,22 @@ async function tick(auto = false) {
     return b;
   });
   if (!b) return;
-  emit(b);
+  emit(b, stream);
   if (b.complete || b.score.done)
-    emit({ type: "leaderboard", rows: await board() });
-  if (b.score.done) summarize(b.score).catch(console.error);
+    emit({ type: "leaderboard", rows: await board(stream) }, stream);
+  if (b.score.done) summarize(b.score, stream).catch(console.error);
   if (key) enrich(b).catch(console.error);
   if (b.wicket)
-    for (let row of await all("select * from subs"))
+    for (let row of await all(
+      "select * from subs where coalesce(data->>'stream','demo')=?",
+      stream,
+    ))
       push
-        .sendNotification(parse(row), b.commentary, { TTL: 30 })
+        .sendNotification(
+          parse(row),
+          b.score.team + " · " + b.score.format + " · " + b.commentary,
+          { TTL: 30 },
+        )
         .catch((e) => {
           if ([404, 410].includes(e.statusCode))
             run("delete from subs where endpoint=?", row.endpoint).catch(
@@ -255,6 +373,12 @@ for (let [url, file] of Object.entries({
   "sport.woff2":
     "@fontsource/barlow-condensed/files/barlow-condensed-latin-700-normal.woff2",
   "in.svg": "flag-icons/flags/4x3/in.svg",
+  ...Object.fromEntries(
+    ["gb-eng", "za", "nz", "pk", "lk", "bd", "af"].map((code) => [
+      code + ".svg",
+      "flag-icons/flags/4x3/" + code + ".svg",
+    ]),
+  ),
   "au.svg": "flag-icons/flags/4x3/au.svg",
 }))
   app.get("/" + url, async (r, res) =>
@@ -323,20 +447,28 @@ if (process.argv[2] === "promote") {
   process.exit(result.rowCount ? 0 : 1);
 }
 app.get("/api/matches", async (r, res) =>
-  res.json({ matches: [{ id: "demo", ...(await state()) }] }),
+  res.json({
+    matches: await Promise.all(
+      streams.map(async (id) => ({ id, ...(await state(id)) })),
+    ),
+  }),
 );
-const base = "/api/matches/demo";
+const base = "/api/matches/:stream";
+app.param("stream", (r, res, next, value) =>
+  streams.includes(value) ? next() : err(res, 404, "Unknown match"),
+);
 app.get(base + "/balls", async (r, res) => {
   let n = Number(r.query.since || 0);
   if (!Number.isSafeInteger(n) || n < 0) return err(res, 400, "Invalid cursor");
   res.type("json");
   res.write('{"balls":[');
   let sep = "";
-  const end = (await state()).seq;
+  const end = (await state(r.params.stream)).seq;
   async function drain() {
     if (res.destroyed) return;
     const batch = await all(
-      "select seq,data from balls where stream='demo' and seq>? and seq<=? order by seq limit 100",
+      "select seq,data from balls where stream=? and seq>? and seq<=? order by seq limit 100",
+      r.params.stream,
       n,
       end,
     );
@@ -357,11 +489,53 @@ app.get(base + "/balls", async (r, res) => {
   }
   resume();
 });
+// Read only the requested fixture, never the entire stream history.
+app.get(base + "/analytics", async (r, res) => {
+  const stream = r.params.stream;
+  const id = r.query.matchId === undefined ? null : Number(r.query.matchId);
+  if (id !== null && (!Number.isSafeInteger(id) || id < 1))
+    return err(res, 400, "Invalid match ID");
+  const match =
+    id === null
+      ? await get(
+          "select id,format from matches where stream=? order by id desc limit 1",
+          stream,
+        )
+      : await get(
+          "select id,format from matches where stream=? and id=?",
+          stream,
+          id,
+        );
+  if (!match) return err(res, 404, "Match not found");
+  // Project only fields used by the scorecard; one consistent delivery query.
+  const rows = await all(
+    `
+    select data - 'score' - 'commentary' - 'ai' - 'time' || jsonb_build_object(
+      'score',jsonb_build_object('team',data->'score'->'team','done',data->'score'->'done',
+        'declared',data->'score'->'declared','active',coalesce((
+          select jsonb_agg(data->'score'->'players'->(p::int)->'name')
+          from jsonb_array_elements_text(data->'score'->'pair') p
+          where p::int between 0 and 10
+        ),'[]'::jsonb))) as data,
+      data->'score'->'sides' as sides
+    from balls where match_id=? and stream=? order by seq
+  `,
+    match.id,
+    stream,
+  );
+  const sides = rows.at(-1)?.sides || ["India", "Australia"];
+  res.json({
+    matchId: match.id,
+    format: match.format,
+    squads: Object.fromEntries(sides.map((t) => [t, squad(t)])),
+    balls: rows.map(parse),
+  });
+});
 app.get(base + "/leaderboard", async (r, res) =>
-  res.json({ leaderboard: await board() }),
+  res.json({ leaderboard: await board(r.params.stream) }),
 );
 app.get(base + "/chat", async (r, res) =>
-  res.json({ messages: await history() }),
+  res.json({ messages: await history(r.params.stream) }),
 );
 app.use(async (r, res, next) => {
   r.user = await get(
@@ -376,19 +550,24 @@ app.get(base, async (r, res) =>
   res.json({
     balls: (
       await all(
-        "select data from balls where stream='demo' order by seq desc limit 80",
+        "select data from balls where stream=? order by seq desc limit 80",
+        r.params.stream,
       )
     )
       .reverse()
       .map(parse),
-    messages: await history(),
-    rows: await board(),
+    messages: await history(r.params.stream),
+    rows: await board(r.params.stream),
     summary: parse(
-      await get("select data from summaries order by i desc limit 1"),
+      await get(
+        "select data from summaries join innings on innings.id=summaries.i join matches m on m.id=innings.match_id where m.stream=? order by summaries.i desc limit 1",
+        r.params.stream,
+      ),
     ),
     picks: r.user
       ? await all(
-          'select * from picks where uid=? order by innings desc,"over" desc limit 10',
+          'select p.* from picks p join innings i on p.innings=i.id join matches m on i.match_id=m.id where m.stream=? and uid=? order by p.innings desc,"over" desc limit 10',
+          r.params.stream,
           r.user.id,
         )
       : [],
@@ -409,7 +588,7 @@ app.post("/api/logout", async (r, res) => {
 });
 app.post(base + "/simulate", async (r, res) =>
   r.user.role === "admin"
-    ? res.json(await tick())
+    ? res.json(await tick(r.params.stream))
     : err(res, 403, "Admin only"),
 );
 app.post(base + "/predictions", async (r, res) => {
@@ -417,15 +596,16 @@ app.post(base + "/predictions", async (r, res) => {
   if (!["0-5", "6-10", "11+"].includes(bucket))
     return err(res, 400, "Invalid bucket");
   const reason = await tx(async () => {
-    await lock();
-    const s = await state();
+    await streamLock(r.params.stream);
+    const s = await state(r.params.stream);
     const target = Math.floor(s.legal / 6) + 1 + Number(s.started);
     if (
       !s.seq ||
       s.done ||
       innings !== s.innings ||
       over !== target ||
-      over > 5
+      (s.maxOvers && over > s.maxOvers) ||
+      (s.format === "Test" && s.elapsed + (over - 1) * 6 >= 2700)
     )
       return "Over unavailable";
     if (
@@ -479,7 +659,8 @@ app.post(base + "/chat", async (r, res) => {
     type: "chat",
     id: (
       await get(
-        "insert into chat(name,text,uid) values(?,?,?) returning id",
+        "insert into chat(stream,name,text,uid) values(?,?,?,?) returning id",
+        r.params.stream,
         r.user.name,
         text,
         uid,
@@ -488,15 +669,15 @@ app.post(base + "/chat", async (r, res) => {
     name: r.user.name,
     text,
   };
-  emit(m);
+  emit(m, r.params.stream);
   res.json(m);
 });
 app.post(base + "/ask", async (r, res) => {
   let q = str(r.body?.question);
   if (!q || q.length > 300) return err(res, 400, "Ask a shorter question");
-  let answer = await historicalAnswer(q);
+  let answer = await historicalAnswer(q, r.params.stream);
   if (answer) return res.json({ answer });
-  let f = facts(await state()),
+  let f = facts(await state(r.params.stream)),
     k = await ai(
       "Choose one key that fully answers this current innings question. Return only the key. If uncertain return unknown.",
       { q, f },
@@ -535,7 +716,7 @@ app.post(base + "/push", async (r, res) => {
   await run(
     "insert into subs values(?,?) on conflict(endpoint) do update set data=excluded.data",
     p.endpoint,
-    JSON.stringify(p),
+    JSON.stringify({ ...p, stream: r.params.stream }),
   );
   res.json({ ok: true });
 });
@@ -546,12 +727,15 @@ app.use((e, r, res, n) => {
 });
 let timer;
 if (env.FOLLOWER !== "1") {
-  if (!(await state()).seq) await tick(true);
+  for (const stream of streams)
+    if (!(await latestBall(stream))) await tick(stream, true);
   if (env.MANUAL !== "1")
-    timer = setInterval(
-      () => tick(true).catch((e) => console.error("Tick failed", e.code)),
-      2000,
-    );
+    timer = setInterval(() => {
+      for (const stream of streams)
+        tick(stream, true).catch((e) =>
+          console.error("Tick failed", stream, e.code),
+        );
+    }, 2000);
 }
 async function shutdown() {
   clearInterval(timer);
@@ -565,14 +749,6 @@ async function shutdown() {
 }
 process.once("SIGTERM", shutdown);
 process.once("SIGINT", shutdown);
-ws.once("error", (error) => {
-  if (error.code !== "EADDRINUSE") throw error;
-  console.error(
-    `Port ${env.PORT || 5000} is already in use. Stop the existing server before running npm start again.`,
-  );
-  process.exitCode = 1;
-  shutdown();
-});
 http.listen(Number(env.PORT || 5000), () =>
   console.log("Krikbuzz Live http://localhost:" + (env.PORT || 5000)),
 );

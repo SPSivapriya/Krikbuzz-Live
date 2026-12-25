@@ -1,4 +1,4 @@
-const cache = "krik-pg-1";
+const cache = "krik-phase6-1";
 self.oninstall = (e) =>
   e.waitUntil(
     caches
@@ -7,6 +7,14 @@ self.oninstall = (e) =>
         c.addAll([
           "/",
           "/app.js",
+          "/analytics.js",
+          "/analytics-view.js",
+          "/analytics.css",
+          "/clubs.js",
+          "/cards.css",
+          ...["gb-eng", "za", "pk", "nz", "lk", "bd", "af", "wi"].map(
+            (k) => "/" + k + ".svg",
+          ),
           "/icons.js",
           "/style.css",
           "/inter.woff2",
@@ -18,9 +26,25 @@ self.oninstall = (e) =>
         ]),
       ),
   );
+self.onactivate = (e) =>
+  e.waitUntil(
+    caches
+      .keys()
+      .then((keys) =>
+        Promise.all(
+          keys
+            .filter((k) => k.startsWith("krik-") && k !== cache)
+            .map((k) => caches.delete(k)),
+        ),
+      ),
+  );
 self.onfetch = (e) => {
   if (!new URL(e.request.url).pathname.startsWith("/api/"))
-    e.respondWith(fetch(e.request).catch(() => caches.match(e.request)));
+    e.respondWith(
+      fetch(e.request).catch(() =>
+        caches.match(e.request, { ignoreSearch: true }),
+      ),
+    );
 };
 self.onpush = (e) =>
   e.waitUntil(

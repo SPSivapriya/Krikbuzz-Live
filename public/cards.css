@@ -1,0 +1,178 @@
+#cards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+  margin: 18px 0 0;
+  overflow: auto;
+  padding: 3px 3px 8px;
+  scroll-snap-type: x mandatory;
+}
+.matchCard {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  min-width: 0;
+  border-radius: 14px;
+  background: white;
+  border: 1px solid #cfddf2;
+  text-align: left;
+  padding: 14px 17px 12px;
+  scroll-snap-align: start;
+  color: #142944;
+  box-shadow: 0 3px 5px #12478a09;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.matchCard:hover {
+  background: #f9fcff;
+  color: #113f85;
+  border-color: #76a3ea;
+}
+.matchCard[aria-pressed="true"] {
+  box-shadow: 0 0 0 2px #1763df;
+  background: linear-gradient(114deg, #fff 65%, #eef6ff);
+  border-color: transparent;
+}
+.matchCard:focus-visible {
+  outline: 3px solid #071e54;
+  outline-offset: -4px;
+}
+.matchCard > span {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+}
+.matchCard small {
+  font-size: 12px;
+  font-weight: 500;
+  color: #536787;
+}
+.matchCard img {
+  width: 26px;
+  height: 19px;
+  object-fit: cover;
+  border-radius: 3px;
+  box-shadow: 0 0 0 1px #10234213;
+}
+.matchCard .mark {
+  font-weight: 800;
+  font-size: 11px;
+  letter-spacing: 0.8px;
+  color: #1456bb;
+}
+.mark b {
+  padding: 4px 7px;
+  background: #e8f1ff;
+  border-radius: 5px;
+}
+.mark i {
+  font-style: normal;
+  font-size: 10px;
+  letter-spacing: 1px;
+  color: #b71843;
+  margin-left: auto;
+}
+.mark i:before {
+  content: "";
+  display: inline-block;
+  border-radius: 50%;
+  width: 7px;
+  height: 7px;
+  margin-right: 5px;
+  background: currentColor;
+  animation: pulseDot 1.6s infinite;
+}
+#cards.waiting i {
+  color: #5b6c89;
+  font-size: 0;
+}
+#cards.waiting i:before {
+  animation: none;
+}
+#cards.waiting i:after {
+  content: "SAVED";
+  font-size: 10px;
+}
+.matchCard .scoreline b {
+  margin-left: auto;
+  font-size: 16px;
+}
+.matchCard .line {
+  border-top: 1px solid #e1eaf6;
+  padding-top: 10px;
+  color: #1554a8;
+  font-size: 12px;
+  min-height: 32px;
+  margin-top: auto;
+}
+.line b {
+  margin-left: auto;
+  white-space: nowrap;
+}
+.line .event {
+  background: #105bdf;
+  color: white;
+  border-radius: 5px;
+  padding: 3px 7px;
+  animation: cardPop 0.5s;
+}
+.line .event.out {
+  background: #ce1447;
+}
+@keyframes pulseDot {
+  50% {
+    opacity: 0.35;
+  }
+}
+@keyframes cardPop {
+  50% {
+    transform: scale(1.2);
+  }
+}
+@media (max-width: 840px) {
+  #cards {
+    grid-template-columns: repeat(3, min(82vw, 320px));
+    gap: 12px;
+    margin-top: 12px;
+  }
+  .matchCard {
+    padding: 12px;
+    gap: 7px;
+  }
+  .crumb {
+    font-size: 11px;
+  }
+  .team b {
+    min-width: 53px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #cards * {
+    animation: none !important;
+  }
+  .mark i:before {
+    animation: none;
+  }
+}
+.fixturebar #fixture {
+  font:
+    700 14px Inter,
+    Arial,
+    sans-serif;
+  letter-spacing: 0;
+}
+#cards .scoreline b {
+  flex-shrink: 0;
+}
+#cards .scoreline small {
+  white-space: nowrap;
+}
+@media (max-width: 500px) {
+  .fixturebar #fixture {
+    font-size: 12px;
+  }
+  .hero .shade {
+    background: linear-gradient(90deg, #031d58 10%, #062265bf 68%, #06226536);
+  }
+}

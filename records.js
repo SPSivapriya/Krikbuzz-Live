@@ -1,3 +1,4 @@
+import { teams } from "./engine.js";
 import { get, all, run } from "./db.js";
 const bind =
   (sql) =>
@@ -6,7 +7,7 @@ const bind =
 const json = (row) => JSON.stringify(row.data);
 
 const match = bind(
-  "insert into matches(id,first_seq,last_seq,started,status) values(?,?,?,?,'live') on conflict(id) do update set last_seq=excluded.last_seq",
+  "insert into matches(id,first_seq,last_seq,started,status,format,max_overs,stream) values(?,?,?,?,'live',?,?,?) on conflict(id) do update set last_seq=excluded.last_seq",
 );
 const inning = bind(
   "insert into innings values(?,?,?,?,?,?,?,?,?,?,?) on conflict(id) do update set runs=excluded.runs,wickets=excluded.wickets,legal=excluded.legal,extras=excluded.extras,last_seq=excluded.last_seq,done=excluded.done",
@@ -17,7 +18,7 @@ const finish = bind(
 export async function record(b) {
   let s = b.score,
     i = b.innings,
-    id = Math.ceil(i / 2);
+    id = s.matchId ?? Math.ceil(i / 2);
   if (
     !Number.isSafeInteger(i) ||
     i < 1 ||
@@ -26,7 +27,15 @@ export async function record(b) {
     !Array.isArray(s.players)
   )
     throw Error("Unsupported ball format at " + b.seq);
-  await match(id, b.seq, b.seq, b.time ?? null);
+  await match(
+    id,
+    b.seq,
+    b.seq,
+    b.time ?? null,
+    s.format ?? "T5",
+    s.format ? s.maxOvers : 5,
+    b.stream ?? "demo",
+  );
   await inning(
     i,
     id,
@@ -38,7 +47,7 @@ export async function record(b) {
     b.seq,
     b.seq,
     +s.done,
-    ((i - 1) % 2) + 1,
+    s.ordinal ?? ((i - 1) % 2) + 1,
   );
   if (s.legal <= 1)
     await run(
@@ -47,13 +56,15 @@ export async function record(b) {
       s.players.map((p) => p.name),
     );
   await run(
-    "insert into balls(seq,match_id,innings_id,data) values(?,?,?,?)",
+    "insert into balls(seq,match_id,innings_id,data,stream) values(?,?,?,?,?)",
     b.seq,
     id,
     i,
     b,
+    b.stream ?? "demo",
   );
-  if (i % 2 === 0 && s.done) {
+  if (s.matchDone) await finish(b.time, s.winner, s.margin, s.result, id);
+  else if (!s.format && i % 2 === 0 && s.done) {
     let diff = s.target - 1 - s.runs,
       w = diff > 0 ? "India" : diff < 0 ? "Australia" : null,
       m = diff > 0 ? diff : diff < 0 ? 10 - s.wickets : 0;
@@ -89,7 +100,13 @@ export function historyRoutes(app) {
     m.innings = await Promise.all(
       (await innings(id)).map(async (i) => {
         let score = JSON.parse(
-          json(await get("select data from balls where seq=?", i.last_seq)),
+          json(
+            await get(
+              "select data from balls where stream=? and seq=?",
+              m.stream,
+              i.last_seq,
+            ),
+          ),
         ).score;
         let bowl = {},
           fall = [],
@@ -112,6 +129,7 @@ export function historyRoutes(app) {
         return {
           ...i,
           overs: overs(i.legal),
+          declared: !!score.declared,
           rate: score.rate,
           players: score.players,
           bowling: Object.values(bowl),
@@ -131,8 +149,8 @@ export function historyRoutes(app) {
       page > 1e7 ||
       !valid(limit) ||
       limit > 50 ||
-      (team && !["India", "Australia"].includes(team)) ||
-      (result && !["India", "Australia", "Tie"].includes(result)) ||
+      (team && !teams.includes(team)) ||
+      (result && ![...teams, "Tie", "Draw"].includes(result)) ||
       (date &&
         (!/^\d{4}-\d\d-\d\d$/.test(date) ||
           !Number.isFinite(Date.parse(date)) ||
@@ -147,7 +165,8 @@ export function historyRoutes(app) {
       p.push(team);
     }
     if (result) {
-      where += " and coalesce(winner,'Tie')=?";
+      where +=
+        " and case when result='Match drawn' then 'Draw' else coalesce(winner,'Tie') end=?";
       p.push(result);
     }
     if (date) {
@@ -167,7 +186,7 @@ export function historyRoutes(app) {
     );
     if (matches.length) {
       let rows = await all(
-        "select * from innings where match_id in (" +
+        "select i.*,coalesce((b.data->'score'->>'declared')::boolean,false) declared from innings i join balls b on b.innings_id=i.id and b.seq=i.last_seq where i.match_id in (" +
           matches.map(() => "?").join() +
           ") order by id",
         ...matches.map((m) => m.id),
@@ -199,10 +218,17 @@ export function historyRoutes(app) {
       before = Number(r.query.before ?? Number.MAX_SAFE_INTEGER),
       i = Number(r.query.innings ?? 0);
     if (
+      !valid(id) ||
       !valid(limit) ||
       limit > 100 ||
       !valid(before) ||
-      (r.query.innings !== undefined && (!valid(i) || Math.ceil(i / 2) !== id))
+      (r.query.innings !== undefined &&
+        (!valid(i) ||
+          !(await get(
+            "select 1 from innings where id=? and match_id=?",
+            i,
+            id,
+          ))))
     )
       return res.status(400).json({ error: "Invalid cursor or innings" });
     if (
@@ -246,25 +272,29 @@ export function historyRoutes(app) {
         (await get("select id from matches where status='live'"))?.id ?? null,
       bytes: (await get("select pg_database_size(current_database()) n")).n,
       averageBytes: avg,
-      dailyPayload: avg * 43200,
+      dailyPayload: avg * 129600,
       archiveDryRun: await get(
         "select count(*) n,sum(last_seq-first_seq+1) deliveries from matches where status='completed' and completed<?",
         Date.now() - 90 * 86400000,
       ),
     });
   });
-  return async (q) => {
+  return async (q, stream) => {
     let ref = q.match(/match\s*#?\s*M?(\d+)/i);
     if (!ref && !/previous match|last match/i.test(q)) return null;
     let id = ref
       ? Number(ref[1])
-      : (await get("select max(id) id from matches where status='completed'"))
-          .id;
+      : (
+          await get(
+            "select max(id) id from matches where status='completed' and stream=?",
+            stream,
+          )
+        ).id;
     let m = valid(id) && (await details(id));
     if (!m) return "Completed match unavailable.";
     let list = m.innings.filter(
       (i) =>
-        !/india|australia/i.test(q) ||
+        !teams.some((t) => q.toLowerCase().includes(t.toLowerCase())) ||
         q.toLowerCase().includes(i.team.toLowerCase()),
     );
     if (/top scor|most runs|most wickets/i.test(q)) {
@@ -273,7 +303,11 @@ export function historyRoutes(app) {
         ps = list.flatMap((i) =>
           bowling ? i.bowling : i.players.filter((p) => p.b),
         ),
-        max = Math.max(...ps.map((p) => p[key]));
+        totals = new Map();
+      for (const p of ps)
+        totals.set(p.name, (totals.get(p.name) || 0) + p[key]);
+      ps = Array.from(totals, ([name, n]) => ({ name, [key]: n }));
+      const max = Math.max(...totals.values());
       if (ps.length)
         return (
           ps

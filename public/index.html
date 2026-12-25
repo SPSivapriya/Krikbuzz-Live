@@ -16,12 +16,48 @@
           font-size: 12px;
         }
       }
+      .fixturebar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        flex-wrap: wrap;
+        background: #e0edff;
+        color: #113f86;
+        font-size: 13px;
+        padding: 13px 17px;
+        border-radius: 12px;
+        margin: 12px 0;
+      }
+      #past {
+        width: 100%;
+        line-height: 1.6;
+        font-variant-numeric: tabular-nums;
+      }
+      #past:empty {
+        display: none;
+      }
+      .hero .eyebrow {
+        flex-wrap: wrap;
+      }
+      .hero #format {
+        color: white;
+      }
+      @media (max-width: 450px) {
+        .fixturebar {
+          font-size: 11px;
+          padding: 10px;
+        }
+      }
     </style>
     <link rel="manifest" href="/app.webmanifest" />
     <link rel="icon" href="/ball.svg" />
     <link rel="stylesheet" href="style.css" />
     <script defer src="icons.js"></script>
-    <script defer src="app.js"></script>
+    <script type="module" src="app.js"></script>
+    <link rel="stylesheet" href="analytics.css" />
+    <script src="clubs.js"></script>
+    <link rel="stylesheet" href="cards.css" />
   </head>
   <body>
     <header>
@@ -41,8 +77,14 @@
       </div>
     </header>
     <main class="wrap" id="top">
+      <section
+        id="cards"
+        class="waiting"
+        aria-label="Live simulated matches"
+      ></section>
       <div class="crumb">
-        Cricket <span>›</span> Demo series <span>›</span> <b>IND vs AUS</b
+        Cricket <span>›</span> Demo series <span>›</span>
+        <b id="pair">IND vs AUS</b
         ><small id="status" role="status">Connecting</small>
       </div>
       <div id="loader">
@@ -55,9 +97,10 @@
           <div class="shade"></div>
           <div class="overlay">
             <div class="eyebrow">
-              <b id="live">● LIVE</b> 5-OVER SERIES <span>•</span> CHENNAI
+              <b id="live">● LIVE</b> <span id="format"></span>
+              <span>•</span> SIMULATED
             </div>
-            <h1>India vs Australia</h1>
+            <h1 id="fixtureTitle">India vs Australia</h1>
             <div id="score" aria-live="polite"></div>
             <div id="situation"></div>
           </div>
@@ -69,6 +112,10 @@
             <div id="rates"></div>
           </div>
         </section>
+        <div class="fixturebar">
+          <strong id="fixture"></strong><span id="upnext"></span>
+          <div id="past"></div>
+        </div>
         <div class="columns">
           <div>
             <article>
@@ -76,6 +123,9 @@
                 <button class="active" data-mode="feed">Commentary</button
                 ><button data-mode="card">Scorecard</button
                 ><button data-mode="overs">Overs</button>
+                <button data-mode="squads">Squads</button>
+                <button data-mode="stats">Stats</button>
+                <button data-mode="graphs">Graphs</button>
               </div>
               <div id="feed"></div>
             </article>

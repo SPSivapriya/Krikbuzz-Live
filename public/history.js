@@ -26,6 +26,8 @@ function card(m) {
   return (
     '<div class="tools"><b>Match ' +
     m.id +
+    " · " +
+    esc(m.format) +
     "</b><small>" +
     stamp(m.completed) +
     "</small></div>" +
@@ -33,13 +35,14 @@ function card(m) {
       .map(
         (i) =>
           '<div class="club"><img alt="" src="' +
-          (i.team === "India" ? "in" : "au") +
+          clubs[i.team][1] +
           '.svg">' +
           esc(i.team) +
           "<b>" +
           i.runs +
           "/" +
           i.wickets +
+          (i.declared ? " dec" : "") +
           "</b><small>" +
           fmt(i.legal) +
           " ov</small></div>",
@@ -73,11 +76,15 @@ async function list() {
   view.innerHTML =
     '<section class="banner"><h1>Match history</h1><p>' +
     d.total +
-    ' completed matches · India vs Australia · 5 overs</p></section><div id="filters"><select aria-label="Filter by result" id="winner"><option value="">All results</option><option value="India">India wins</option><option value="Australia">Australia wins</option><option>Tie</option></select><label>UTC date <input id="date" type="date"></label><a href="/history.html">Clear</a></div><div id="grid">' +
+    ' completed matches · Simulated series</p></section><div id="filters"><select aria-label="Filter by result" id="winner"><option value="">All results</option>' +
+    Object.keys(clubs)
+      .map((t) => '<option value="' + t + '">' + t + " wins</option>")
+      .join("") +
+    '<option>Tie</option><option>Draw</option></select><label>UTC date <input id="date" type="date"></label><a href="/history.html">Clear</a></div><div id="grid">' +
     (d.matches
       .map((m) => "<article>" + card(m) + links(m) + "</article>")
       .join("") ||
-      "<article>No completed matches here yet. Check back after both innings finish or clear your filters.</article>") +
+      "<article>No completed matches here yet. Check back after a match finishes or clear your filters.</article>") +
     '</div><div class="tools">' +
     (d.page > 1
       ? '<a href="' + url({ page: d.page - 1 }) + '">← Previous</a>'
@@ -172,7 +179,9 @@ async function detail(id) {
     body.innerHTML = m.innings
       .map(
         (i) =>
-          "<h2>" +
+          "<h2>Innings " +
+          i.ordinal +
+          " · " +
           esc(i.team) +
           "</h2>" +
           (i.highlights.length
@@ -187,7 +196,7 @@ async function detail(id) {
     for (let item of m.innings) {
       let button = document.createElement("button");
       button.className = "btn";
-      button.textContent = item.team;
+      button.textContent = item.ordinal + " · " + item.team;
       button.disabled = i === item;
       button.onclick = () => select(item);
       selectors.append(button);

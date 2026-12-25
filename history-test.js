@@ -39,10 +39,13 @@ insert into config values(1,'{"key":"test"}');
 insert into subs values('test','{"endpoint":"test"}');
 insert into summaries values(1,'{"highlights":[]}');
 begin`);
-  let s = fresh();
+  let s = fresh("T5");
   const add = db.prepare("insert into balls values(?,?)");
   for (let i = 1; i <= 1100; i++) {
-    if (s.done) s = next(s);
+    if (s.done)
+      s = s.matchDone
+        ? fresh("T5", s.matchId + 1, s.innings + 1, s.seq)
+        : next(s);
     const b = advance(s, i % 17 === 0 ? "Wd" : i % 13 === 0 ? "W" : i % 3);
     const data = JSON.stringify(b);
     add.run(i, i <= 200 ? data : deflateRawSync(data));
