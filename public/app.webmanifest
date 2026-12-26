@@ -1,1 +1,25 @@
-{"name":"Krikbuzz Live","short_name":"Krikbuzz","start_url":"/","display":"standalone","theme_color":"#075adc","background_color":"#eff5ff","icons":[{"src":"/ball.svg","sizes":"any","type":"image/svg+xml"}]}
+{
+  "name": "Krikbuzz Live",
+  "short_name": "Krikbuzz",
+  "start_url": "/",
+  "display": "standalone",
+  "theme_color": "#075adc",
+  "background_color": "#eff5ff",
+  "icons": [
+    {
+      "src": "/icon192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/icon512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    },
+    {
+      "src": "/ball.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

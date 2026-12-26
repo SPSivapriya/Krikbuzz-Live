@@ -6,7 +6,13 @@
     "test": "node --env-file-if-exists=.env test-runner.js test.js && node --env-file-if-exists=.env test-runner.js history-test.js",
     "db:migrate": "node --env-file-if-exists=.env database-cli.js migrate",
     "db:import": "node --env-file-if-exists=.env database-cli.js import",
-    "db:verify": "node --env-file-if-exists=.env database-cli.js verify"
+    "db:verify": "node --env-file-if-exists=.env database-cli.js verify",
+    "db:archive": "node --env-file-if-exists=.env database-cli.js archive",
+    "db:restore": "node --env-file-if-exists=.env database-cli.js restore",
+    "test:phase10": "node --env-file-if-exists=.env test-runner.js phase10-test.mjs",
+    "check:live": "node check-live.mjs",
+    "test:phase9": "node --env-file-if-exists=.env test-runner.js phase9-test.mjs",
+    "test:phase8": "node --env-file-if-exists=.env test-runner.js phase8-test.mjs"
   },
   "dependencies": {
     "@fontsource-variable/inter": "^5.3.2",

@@ -1,4 +1,4 @@
-const cache = "krik-vercel-v1";
+const cache = "krik-phase10-v1";
 self.oninstall = (e) =>
   e.waitUntil(
     caches
@@ -10,6 +10,7 @@ self.oninstall = (e) =>
           "/analytics.js",
           "/analytics-view.js",
           "/analytics.css",
+          "/metrics.css",
           "/clubs.js",
           "/cards.css",
           ...["gb-eng", "za", "pk", "nz", "lk", "bd", "af", "wi"].map(
@@ -23,6 +24,8 @@ self.oninstall = (e) =>
           "/in.svg",
           "/au.svg",
           "/app.webmanifest",
+          "/icon192.png",
+          "/icon512.png",
         ]),
       ),
   );

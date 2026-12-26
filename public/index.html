@@ -51,11 +51,13 @@
       }
     </style>
     <link rel="manifest" href="/app.webmanifest" />
+    <link rel="apple-touch-icon" href="/icon192.png" />
     <link rel="icon" href="/ball.svg" />
     <link rel="stylesheet" href="style.css" />
     <script defer src="icons.js"></script>
     <script type="module" src="app.js"></script>
     <link rel="stylesheet" href="analytics.css" />
+    <link rel="stylesheet" href="metrics.css" />
     <script src="clubs.js"></script>
     <link rel="stylesheet" href="cards.css" />
   </head>
@@ -87,7 +89,7 @@
         <b id="pair">IND vs AUS</b
         ><small id="status" role="status">Connecting</small>
       </div>
-      <div id="loader">
+      <div id="loader" role="status">
         <img src="ball.svg" width="50" alt="" />
         <p>Preparing the pitch…</p>
       </div>
@@ -147,7 +149,9 @@
               <div class="pad">
                 <div id="chips">
                   <button>Who is the top scorer?</button
-                  ><button>Run rate?</button><button>How many sixes?</button>
+                  ><button>Run rate?</button><button>How many sixes?</button
+                  ><button>Boundaries?</button><button>Best economy?</button
+                  ><button>Last 5 overs?</button><button>Compare teams</button>
                 </div>
                 <p id="answer" role="status"></p>
                 <form id="ask">
@@ -213,6 +217,20 @@
       <button id="switcher"></button
       ><button id="simulate" hidden>Simulate a delivery</button
       ><button id="logout" hidden>Sign out</button>
+      <section id="metrics" hidden aria-labelledby="metrics-heading">
+        <div class="metrics-top">
+          <h2 id="metrics-heading">System status</h2>
+          <button id="metrics-refresh" type="button">Refresh</button>
+        </div>
+        <p id="metrics-status" role="status"></p>
+        <progress
+          id="metrics-progress"
+          max="100"
+          value="0"
+          aria-label="AI request budget used"
+        ></progress>
+        <div id="metrics-body"></div>
+      </section>
     </dialog>
     <div id="toast" role="status" hidden></div>
   </body>

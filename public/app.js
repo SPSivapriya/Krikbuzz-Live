@@ -73,6 +73,9 @@ function choose(id) {
     socket.close();
   }
   clearTimeout(retry);
+  clearInterval(watchdog);
+  save(true);
+  saveAt = 0;
   selected = id;
   base = "/api/matches/" + id;
   history.replaceState(null, "", "?match=" + id);
@@ -181,6 +184,8 @@ function ground() {
 }
 ground();
 lucide.createIcons();
+let watchdog,
+  saveAt = 0;
 let data,
   balls = [],
   mode = "feed",
@@ -189,7 +194,10 @@ let data,
   timer,
   connected = false;
 const latest = () => balls.at(-1)?.score;
+let reconnects = 0;
 async function api(path, body) {
+  const sentToken = sessionStorage.token;
+
   let r = await fetch(path, {
     headers: {
       "Content-Type": "application/json",
@@ -198,8 +206,24 @@ async function api(path, body) {
     method: body ? "POST" : "GET",
     body: JSON.stringify(body),
   });
-  let j = await r.json();
-  if (!r.ok) throw Error(j.error);
+  if (
+    r.status === 401 &&
+    sentToken &&
+    sessionStorage.token === sentToken &&
+    !path.startsWith("/api/auth/")
+  ) {
+    sessionStorage.removeItem("token");
+    if (data) {
+      data.user = null;
+      data.picks = [];
+      render();
+      authView();
+    }
+    throw Error("Session expired. Please sign in again.");
+  }
+  let j = await r.json().catch(() => null);
+  if (!j) throw Error("Server unavailable. Please try again shortly.");
+  if (!r.ok) throw Error(j.error || "Request failed. Please retry.");
   return j;
 }
 function toast(m) {
@@ -310,7 +334,9 @@ function render() {
   $("account").textContent = data.user?.name || "Sign in";
   $("foot").textContent =
     "Krikbuzz Live • Simulated cricket • " +
-    (data.ai ? "Gemini enabled" : "Local commentary, chat filter and stats");
+    (data.ai
+      ? "Gemini configured · local fallback ready"
+      : "Local commentary, chat filter and stats");
   showFeed();
   predict();
 }
@@ -349,6 +375,7 @@ function ensureAnalytics() {
         balls: [...map.values()].sort((a, b) => a.seq - b.seq),
       };
       pending = null;
+      save(true);
       if (mode !== "feed") showFeed();
     })
     .catch(() => {
@@ -530,12 +557,25 @@ function panels() {
   }
   lucide.createIcons();
 }
-function save() {
-  localStorage["score:" + selected] = JSON.stringify(balls);
+function save(force = false) {
+  if (!force && Date.now() - saveAt < 4000) return;
+  try {
+    if (!balls.length) return;
+    localStorage["score:" + selected] = JSON.stringify(balls);
+    if (
+      analytics &&
+      analytics.matchId === fixtureId(latest()) &&
+      analytics.balls.at(-1)?.seq === latest()?.seq
+    ) {
+      localStorage["card:" + selected] = JSON.stringify(analytics);
+    }
+    saveAt = Date.now();
+  } catch {}
 }
+window.addEventListener("pagehide", () => save(true));
 async function start() {
   const version = ++epoch;
-  resetAnalytics();
+  if (!data || connected) resetAnalytics();
   for (const id of feeds) $(id).setAttribute("aria-pressed", id === selected);
   if (!cards.size)
     $("cards").scrollLeft = $(selected).offsetLeft - $("demo").offsetLeft;
@@ -551,6 +591,11 @@ async function start() {
     let previous = latest()?.seq;
     const snapshot = await api(base);
     if (version !== epoch) return;
+    if (!snapshot.user && sessionStorage.token) {
+      sessionStorage.removeItem("token");
+      toast("Session expired. Sign in again to chat or predict.");
+    }
+    if (!connected && data) resetAnalytics();
     data = snapshot;
     updateCard(selected, data.balls.at(-1)?.score);
     if (!snapshot.balls.length) throw Error("Waiting for first ball");
@@ -566,28 +611,60 @@ async function start() {
     render();
     panels();
     const wsBase =
-  location.hostname === "localhost" ||
-  location.hostname === "127.0.0.1"
-    ? "ws://" + location.host
-    : "wss://krikbuzz-live-backend-z5uj.onrender.com";
+      location.hostname === "localhost" || location.hostname === "127.0.0.1"
+        ? (location.protocol === "https:" ? "wss://" : "ws://") + location.host
+        : "wss://krikbuzz-live-backend-z5uj.onrender.com";
 
-socket = new WebSocket(
-  wsBase +
-    "/ws?cards=1&matchId=" +
-    selected +
-    "&since=" +
-    (previous || latest()?.seq || 0),
-);
-    socket.onopen = () => {
+    socket = new WebSocket(
+      wsBase +
+        "/ws?cards=1&matchId=" +
+        selected +
+        "&since=" +
+        (previous || latest()?.seq || 0),
+    );
+    let lastEvent = Date.now();
+    const targetSeq = snapshot.balls.at(-1).seq;
+    function synced() {
+      if (version !== epoch) return;
+      lastEvent = Date.now();
       connected = true;
+      reconnects = 0;
       $("cards").classList.remove("waiting");
-      refresh();
       $("status").textContent = "● Connected";
       $("live").textContent = "● LIVE";
+    }
+    socket.onopen = () => {
+      if (version !== epoch) return;
+      lastEvent = Date.now();
+      if (latest().seq >= targetSeq) synced();
+      else {
+        connected = false;
+        $("status").textContent = "Syncing missed balls…";
+        $("live").textContent = "SYNCING";
+      }
     };
-    socket.onclose = offline;
+    const currentSocket = socket;
+    clearInterval(watchdog);
+    watchdog = setInterval(() => {
+      if (version !== epoch || socket !== currentSocket) return;
+      if (Date.now() - lastEvent > 15000) currentSocket.close();
+    }, 3000);
+    socket.onclose = () => {
+      if (version === epoch) offline();
+    };
+    socket.onerror = () => {
+      if (version === epoch && currentSocket.readyState === WebSocket.OPEN)
+        currentSocket.close();
+    };
     socket.onmessage = (e) => {
-      let m = JSON.parse(e.data);
+      if (version !== epoch) return;
+      let m;
+      try {
+        m = JSON.parse(e.data);
+      } catch {
+        return;
+      }
+      if (m.type === "ball") lastEvent = Date.now();
       if (m.type === "card" || m.type === "ball")
         updateCard(m.stream || selected, m.score, m.x);
       if (m.type === "ball") {
@@ -598,8 +675,10 @@ socket = new WebSocket(
         }
         const previousScore = latest();
         balls.push(m);
+        if (!connected && m.seq >= targetSeq) synced();
         noteAnalytics(m);
-        balls = balls.slice(-80);
+        if (balls.length > 80) balls.shift();
+        if (!connected && m.seq < targetSeq) return;
         render();
         save();
         let d = $("recent").querySelectorAll(".ball:not(.blank)");
@@ -619,28 +698,45 @@ socket = new WebSocket(
           if (mode === "feed") showFeed();
         }
       } else if (m.type === "chat") {
-        data.messages.push(m);
+        if (!data.messages.some((v) => v.id === m.id)) data.messages.push(m);
+        data.messages = data.messages.slice(-50);
         panels();
       } else if (m.type === "leaderboard") {
         data.rows = m.rows;
         panels();
-        api(base)
-          .then((d) => {
-            if (version !== epoch) return;
-            data.picks = d.picks;
-            predict();
-          })
-          .catch(() => {});
+        if (data.user)
+          api(base + "/picks")
+            .then((d) => {
+              if (version !== epoch) return;
+              data.picks = d.picks;
+              predict();
+            })
+            .catch(() => {});
       } else if (m.type === "innings_summary") {
         data.summary = m;
         panels();
       }
     };
-    save();
+    save(true);
   } catch {
     if (version !== epoch) return;
-    if (!data && localStorage["score:" + selected]) {
-      balls = JSON.parse(localStorage["score:" + selected]);
+    if (!data) {
+      try {
+        const saved = JSON.parse(localStorage["score:" + selected] || "[]");
+        if (!Array.isArray(saved) || !saved.at(-1)?.score) return offline();
+        balls = saved;
+        const card = JSON.parse(localStorage["card:" + selected] || "null");
+        if (
+          card?.matchId === fixtureId(latest()) &&
+          card.balls?.at(-1)?.seq === latest().seq
+        ) {
+          analytics = card;
+          trackedFixture = card.matchId;
+        }
+      } catch {
+        balls = [];
+        return offline();
+      }
       data = { picks: [], rows: [], messages: [] };
       render();
       updateCard(selected, latest());
@@ -650,12 +746,18 @@ socket = new WebSocket(
   }
 }
 function offline() {
+  clearInterval(watchdog);
+  clearTimeout(retry);
   connected = false;
-  $("status").textContent = "Offline · retrying";
   $("live").textContent = "SAVED";
   $("loader").querySelector("p").textContent = "Reconnecting to the ground…";
   $("cards").classList.add("waiting");
-  retry = setTimeout(start, 1800);
+  const delay =
+    Math.min(12000, 1200 * 2 ** Math.min(4, reconnects++)) +
+    Math.random() * 400;
+  $("status").textContent =
+    "Offline · retrying in " + Math.ceil(delay / 1000) + "s";
+  retry = setTimeout(start, delay);
 }
 function signed() {
   if (!connected) {
@@ -668,6 +770,92 @@ function signed() {
   }
   return true;
 }
+let metricsVersion = 0;
+const mb = (n) => ((Number(n) || 0) / 1048576).toFixed(1) + " MiB";
+async function refreshMetrics() {
+  const version = ++metricsVersion;
+  const status = $("metrics-status"),
+    body = $("metrics-body");
+  if (data?.user?.role !== "admin") return;
+  status.textContent = "Reading server metrics…";
+  try {
+    const [a, d] = await Promise.all([
+      api("/api/admin/ai/usage?stream=" + selected),
+      api("/api/admin/database/stats"),
+    ]);
+    if (version !== metricsVersion || data?.user?.role !== "admin") return;
+    const reason = !a.enabled
+      ? "AI off / no key"
+      : a.cooldownUntil > Date.now()
+        ? "Provider cooldown"
+        : a.total >= a.daily
+          ? "Daily budget exhausted"
+          : a.counts.commentary >= a.commentaryLimit
+            ? "Commentary budget exhausted"
+            : "Configured · quota available";
+    const fields = [
+      ["AI mode", a.mode],
+      ["AI state", reason],
+      ["Request budget", a.total + " / " + a.daily],
+      ["Remaining", Math.max(0, a.daily - a.total)],
+      ["Commentary calls", a.counts.commentary + " / " + a.commentaryLimit],
+      ["Recent AI deliveries", a.recent.enhanced + " / " + a.recent.n],
+      ["Connected sockets (this server)", a.connections],
+      [
+        "Redis",
+        a.redis
+          ? "Connected"
+          : a.redisConfigured
+            ? "Unavailable"
+            : "Single-instance mode",
+      ],
+      ["Server uptime", Math.floor(a.uptime / 60) + " min"],
+      [
+        "Database connections / waiting",
+        a.database.connected + " / " + a.database.waiting,
+      ],
+      ["Simulator", a.simulator],
+      ...a.feeds.map((f) => [
+        f.id + " · latest ball",
+        f.ageMs === null
+          ? "No ball yet"
+          : (f.ageMs > 10000 ? "Delayed · " : "") +
+            Math.floor(f.ageMs / 1000) +
+            "s ago",
+      ]),
+      ["AI provider failures since start", a.provider.failures],
+      ["Stored deliveries", d.balls.toLocaleString()],
+      [
+        "Hot / archived",
+        d.hotBalls.toLocaleString() + " / " + d.archivedBalls.toLocaleString(),
+      ],
+      ["Compressed fixtures", d.archivedFixtures],
+      ["Database size", mb(d.bytes)],
+      ["Archive payload", mb(d.archiveBytes)],
+    ];
+    body.replaceChildren(
+      ...fields.map(([k, v]) => {
+        const row = document.createElement("div"),
+          label = document.createElement("span"),
+          value = document.createElement("b");
+        label.textContent = k;
+        value.textContent = v;
+        row.append(label, value);
+        return row;
+      }),
+    );
+    $("metrics-progress").max = Math.max(1, a.daily);
+    $("metrics-progress").value = Math.min(a.total, a.daily);
+    status.textContent =
+      "Updated " +
+      new Date().toLocaleTimeString() +
+      " · application budget, not provider quota";
+  } catch (e) {
+    if (version === metricsVersion)
+      status.textContent = "Metrics unavailable. Try refresh after connecting.";
+  }
+}
+$("metrics-refresh").onclick = refreshMetrics;
 function authView() {
   let u = data?.user;
   $("title").textContent = u ? u.name : signup ? "Create account" : "Sign in";
@@ -681,6 +869,8 @@ function authView() {
     : "New fan? Create account";
   $("logout").hidden = !u;
   $("simulate").hidden = u?.role !== "admin";
+  $("metrics").hidden = u?.role !== "admin";
+  if (u?.role === "admin") refreshMetrics();
 }
 $("account").onclick = () => {
   authView();
@@ -727,7 +917,12 @@ for (let id of ["ask", "chat"])
         id === "chat" ? { text: q } : { question: q },
       );
       if (version !== epoch) return;
-      if (j.answer) $("answer").textContent = j.answer;
+      if (j.answer)
+        $("answer").textContent =
+          j.answer +
+          (j.fallback
+            ? " Using local stats. Try asking about the current score or top scorer."
+            : "");
       input.value = "";
     } catch (e) {
       if (version !== epoch) return;
@@ -751,14 +946,23 @@ $("voice").onclick = () => {
     $("ask").requestSubmit();
   };
   rec.onerror = () => toast("Voice input unavailable");
-  rec.start();
+  try {
+    rec.start();
+  } catch {
+    toast("Microphone unavailable. Type your question instead.");
+  }
 };
 if ("serviceWorker" in navigator)
   navigator.serviceWorker.register("/sw.js").catch(() => {});
 $("bell").onclick = async () => {
   if (!signed()) return;
   try {
-    let reg = await navigator.serviceWorker.ready,
+    if (!("serviceWorker" in navigator) || !("PushManager" in window))
+      return toast("Wicket alerts unavailable in this browser");
+    let reg = await Promise.race([
+        navigator.serviceWorker.ready,
+        new Promise((_, reject) => setTimeout(reject, 8000)),
+      ]),
       p = await reg.pushManager.getSubscription();
     if (p) {
       await p.unsubscribe();
@@ -769,7 +973,12 @@ $("bell").onclick = async () => {
       userVisibleOnly: true,
       applicationServerKey: data.key,
     });
-    await api(base + "/push", p);
+    try {
+      await api(base + "/push", p);
+    } catch (e) {
+      await p.unsubscribe();
+      return toast(e.message);
+    }
     toast("Wicket alerts enabled");
   } catch {
     toast("Allow notifications on HTTPS in a supported browser");

@@ -1,3 +1,18 @@
+import { matchStats } from "./match-stats.js";
+import {
+  protect,
+  authLimit,
+  verifySocket,
+  validCursor,
+  validPush,
+} from "./security.js";
+import {
+  streamBatch,
+  fixtureAnalytics,
+  archiveCandidates,
+  archiveMatch,
+} from "./archive.js";
+import { coalesce } from "./perf.js";
 import { record, historyRoutes } from "./records.js";
 import express from "express";
 import { pool, get, all, run, tx, lock } from "./db.js";
@@ -21,7 +36,12 @@ import { createServer } from "node:http";
 const env = process.env,
   app = express(),
   http = createServer(app),
-  ws = new WebSocketServer({ server: http, path: "/ws", maxPayload: 4096 });
+  ws = new WebSocketServer({
+    server: http,
+    path: "/ws",
+    maxPayload: 4096,
+    verifyClient: verifySocket,
+  });
 const parse = (row) => row?.data,
   json = (row) => JSON.stringify(row.data);
 const formats = { demo: "T20", "odi-live": "ODI", "test-live": "Test" };
@@ -35,11 +55,31 @@ const latestBall = async (stream) =>
   )?.data;
 const state = async (stream) =>
   upgrade((await latestBall(stream))?.score || fresh(formats[stream]));
-const board = (stream) =>
+const board = coalesce((stream) =>
   all(
     "select users.id,name,sum(points)::bigint points from picks join users on uid=users.id join innings i on i.id=picks.innings join matches m on m.id=i.match_id where points>=0 and m.stream=? group by users.id order by points desc,users.id",
     stream,
-  );
+  ),
+);
+const replayBatch = coalesce(streamBatch);
+const readHeads = coalesce(
+  async () =>
+    Object.fromEntries(
+      await Promise.all(
+        streams.map(async (stream) => [
+          stream,
+          (
+            await get(
+              "select seq from balls where stream=? order by seq desc limit 1",
+              stream,
+            )
+          )?.seq || 0,
+        ]),
+      ),
+    ),
+  150,
+);
+const activeReplays = new Set();
 const history = async (stream) =>
   (
     await all(
@@ -79,8 +119,8 @@ async function transition(stream, s) {
     available.slice(0, 2),
   );
 }
-if (!(await get("select 1 from schema_versions where version=2")))
-  throw Error("Three-stream update needs npm run db:migrate before npm start");
+if (!(await get("select 1 from schema_versions where version=3")))
+  throw Error("Phase 8 needs npm run db:migrate before npm start");
 const vapid = await tx(async () => {
   await lock();
   await run(
@@ -95,6 +135,7 @@ push.setVapidDetails(
   vapid.privateKey,
 );
 let pub, sub;
+const redisChannel = env.REDIS_CHANNEL || "krikbuzz";
 const instance = randomBytes(16).toString("hex");
 function deliver(m) {
   let summary, full;
@@ -150,7 +191,8 @@ function deliver(m) {
           c.send(summary);
         continue;
       }
-      if (m.type === "ball" && m.seq > c.last + 1 && !c.replay) c.catchup();
+      if (m.type === "ball" && m.seq > c.last + 1 && !c.replay)
+        c.catchup(m.seq);
       if (c.replay && m.type === "ball") {
         c.watermark = Math.max(c.watermark, m.seq);
         continue;
@@ -167,18 +209,25 @@ function emit(m, stream) {
   deliver(m);
   if (pub?.isReady)
     pub
-      .publish("krikbuzz", JSON.stringify({ pid: instance, m }))
-      .catch(console.error);
+      .publish(redisChannel, JSON.stringify({ pid: instance, m }))
+      .catch((e) => console.warn("Publish failed", e.code || e.name));
 }
 if (env.REDIS_URL) {
   pub = createClient({ url: env.REDIS_URL });
   sub = pub.duplicate();
   for (let r of [pub, sub]) {
-    r.on("error", console.error);
+    r.on("error", (e) => console.warn("Redis error", e.code || e.name));
     await r.connect();
   }
-  await sub.subscribe("krikbuzz", (raw) => {
-    let { pid, m } = JSON.parse(raw);
+  await sub.subscribe(redisChannel, (raw) => {
+    let event;
+    try {
+      event = JSON.parse(raw);
+    } catch {
+      return;
+    }
+    if (!event?.m || !streams.includes(event.m.stream)) return;
+    const { pid, m } = event;
     if (pid !== instance) deliver(m);
   });
 }
@@ -194,40 +243,59 @@ ws.on("connection", (c, r) => {
     c.last < 0
   )
     return c.close(1008, "Invalid cursor");
+  c.on("message", () => c.close(1008, "Receive-only feed"));
   c.alive = true;
   c.on("pong", () => (c.alive = true));
   c.watermark = 0;
-  c.catchup = async () => {
+  c.catchup = (hint = 0) => {
+    c.watermark = Math.max(c.watermark, hint);
+    if (c.replay) return;
     c.replay = true;
-    try {
-      const high = (await state(c.stream)).seq;
-      if (c.last > high) return c.close(1008, "Invalid cursor");
-      c.watermark = Math.max(c.watermark, high);
-      while (c.readyState === 1 && c.last < c.watermark) {
-        if (c.bufferedAmount > 500000) {
-          await new Promise((r) => setTimeout(r, 40));
-          continue;
+    const task = (async () => {
+      try {
+        let high = (await readHeads())[c.stream];
+        if (c.last > high) high = (await state(c.stream)).seq;
+        if (c.last > high) return c.close(1008, "Invalid cursor");
+        c.watermark = Math.max(c.watermark, high);
+        while (c.readyState === 1 && c.last < c.watermark) {
+          if (c.bufferedAmount > 500000) {
+            await new Promise((r) => setTimeout(r, 40));
+            continue;
+          }
+          const rows = await replayBatch(c.stream, c.last, c.watermark, 100);
+          if (!rows.length) throw Error("Missing delivery");
+          for (const row of rows) {
+            if (c.readyState !== 1) return;
+            if (row.seq !== c.last + 1) throw Error("Sequence gap");
+            c.send(json(row));
+            c.last = row.seq;
+          }
         }
-        const rows = await all(
-          "select seq,data from balls where stream=? and seq>? and seq<=? order by seq limit 100",
-          c.stream,
-          c.last,
-          c.watermark,
-        );
-        if (!rows.length) throw Error("Missing delivery");
-        for (const row of rows) {
-          if (row.seq !== c.last + 1) throw Error("Sequence gap");
-          c.send(json(row));
-          c.last = row.seq;
-        }
+      } catch {
+        c.terminate();
+      } finally {
+        c.replay = false;
       }
-      c.replay = false;
-    } catch {
-      c.terminate();
-    }
+    })().finally(() => activeReplays.delete(task));
+    activeReplays.add(task);
   };
   c.catchup();
 });
+// Redis Pub/Sub can drop messages. The database remains the authoritative cursor.
+let reconciling = null;
+const reconciliation = setInterval(() => {
+  if (reconciling || !ws.clients.size) return;
+  reconciling = readHeads()
+    .then((heads) => {
+      for (const c of ws.clients)
+        if (c.readyState === 1 && heads[c.stream] > c.last)
+          c.catchup(heads[c.stream]);
+    })
+    .catch((e) =>
+      console.warn("Replay reconciliation unavailable", e.code || e.name),
+    )
+    .finally(() => (reconciling = null));
+}, 1000);
 const heartbeat = setInterval(() => {
   for (let c of ws.clients) {
     if (!c.alive) c.terminate();
@@ -249,6 +317,12 @@ function createMatchAI({
   digest,
   request = fetch,
 }) {
+  const provider = { failures: 0, lastFailure: null, lastSuccess: null };
+  function failed() {
+    provider.failures++;
+    provider.lastFailure = Date.now();
+    return "";
+  }
   const mode = env.AI_MODE || "eco";
   if (!["off", "eco", "full"].includes(mode))
     throw Error("Use AI_MODE=off, eco or full");
@@ -364,6 +438,7 @@ function createMatchAI({
         },
       );
       if (!response.ok) {
+        failed();
         const seconds = Number(response.headers?.get("retry-after"));
         await budget(
           kind,
@@ -378,17 +453,19 @@ function createMatchAI({
           ?.at(-1)
           ?.text?.trim() || "";
       if (value && value.length < 8000) {
+        provider.lastSuccess = Date.now();
         if (cache.size >= 500) cache.delete(cache.keys().next().value);
         cache.set(key, { value, expiry: Date.now() + 300000 });
       }
-      return value;
+      return value || failed();
     })()
-      .catch(() => "")
+      .catch(failed)
       .finally(() => inflight.delete(key));
     inflight.set(key, job);
     return job;
   }
   const queues = new Map();
+  const commentaryJobs = new Set();
   async function processBatch(batch) {
     const input = batch.map((b) => ({
       id: b.seq,
@@ -478,8 +555,12 @@ function createMatchAI({
   function flush(k) {
     const batch = queues.get(k);
     queues.delete(k);
-    if (batch?.length)
-      processBatch(batch).catch(() => console.warn("Commentary fallback"));
+    if (batch?.length) {
+      const job = processBatch(batch)
+        .catch(() => console.warn("Commentary fallback"))
+        .finally(() => commentaryJobs.delete(job));
+      commentaryJobs.add(job);
+    }
   }
   async function moderate(text) {
     const norm = text
@@ -518,7 +599,7 @@ function createMatchAI({
     if (result === "BLOCK" || result === "ALLOW") return result;
     return mode === "full" ? "UNAVAILABLE" : "ALLOW";
   }
-  async function answer(q, s) {
+  async function answer(q, s, status = {}) {
     const f = facts(s);
     if (
       s.players?.some((p) => q.toLowerCase().includes(p.name.toLowerCase())) ||
@@ -542,12 +623,14 @@ function createMatchAI({
         /current score|^score\b|how many overs|what.s the score|what is the score/i,
     };
     let k = Object.keys(intents).find((k) => intents[k].test(q));
-    if (!k)
+    if (!k) {
       k = await call(
         "ask",
         "Identify one supported intent for this current innings question. Return exactly one supplied key, or unknown for unsupported, speculative, player-specific or unrelated questions.",
         { question: q, keys: Object.keys(intents) },
       );
+      if (!k) status.fallback = true;
+    }
     if (!Object.hasOwn(intents, k)) return f.unknown;
     if (k === "required") {
       const left = s.maxOvers * 6 - s.legal;
@@ -589,26 +672,46 @@ function createMatchAI({
     enqueue,
     moderate,
     answer,
-    usage: () => budget(),
+    usage: async () => ({ ...(await budget()), provider }),
+    drain: async () => {
+      queues.clear();
+      await Promise.allSettled([...commentaryJobs]);
+    },
     summary: (instruction, input) => call("summary", instruction, input),
   };
 }
-const matchAI=createMatchAI({env,get,run,tx,all,emit,facts,digest:v=>createHash("sha256").update(v).digest("hex")});
-const key=matchAI.enabled;
+const matchAI = createMatchAI({
+  env,
+  get,
+  run,
+  tx,
+  all,
+  emit,
+  facts,
+  digest: (v) => createHash("sha256").update(v).digest("hex"),
+});
+const key = matchAI.enabled;
+const backgroundJobs = new Set();
+function background(task) {
+  const job = task
+    .catch((e) => console.warn("Background task failed", e.code || e.name))
+    .finally(() => backgroundJobs.delete(job));
+  backgroundJobs.add(job);
+}
 async function summarize(s, stream) {
   let f = facts(s),
     lines = [f.score, f.top, f.sixes + " " + f.fours, f.rate, f.wickets];
   let choice = await matchAI.summary(
     "Pick three best innings highlights. Return exactly three distinct zero-based indices as three digits.",
-    lines
+    lines,
   );
-  
-let highlights = [
+
+  let highlights = [
     ...(/^([0-4])([0-4])([0-4])$/.test(choice) && new Set(choice).size === 3
       ? choice
       : "012"),
   ].map((i) => lines[i]);
-  if(s.result) highlights=[s.result,...highlights.slice(0,2)];
+  if (s.result) highlights = [s.result, ...highlights.slice(0, 2)];
   let m = { type: "innings_summary", innings: s.innings, highlights };
   await run(
     "insert into summaries values(?,?) on conflict(i) do update set data=excluded.data",
@@ -648,29 +751,41 @@ async function tick(stream, auto = false) {
   emit(b, stream);
   if (b.complete || b.score.done)
     emit({ type: "leaderboard", rows: await board(stream) }, stream);
-  if (b.score.done) summarize(b.score, stream).catch(console.error);
+  if (b.score.done) background(summarize(b.score, stream));
   matchAI.enqueue(b);
-  
-if (b.wicket)
+
+  if (b.wicket)
     for (let row of await all(
       "select * from subs where coalesce(data->>'stream','demo')=?",
       stream,
     ))
-      push
-        .sendNotification(
-          parse(row),
-          b.score.team + " · " + b.score.format + " · " + b.commentary,
-          { TTL: 30 },
-        )
-        .catch((e) => {
-          if ([404, 410].includes(e.statusCode))
-            run("delete from subs where endpoint=?", row.endpoint).catch(
-              console.error,
-            );
-        });
+      background(
+        push
+          .sendNotification(
+            parse(row),
+            b.score.team + " · " + b.score.format + " · " + b.commentary,
+            { TTL: 30, timeout: 5000 },
+          )
+          .catch((e) => {
+            if ([404, 410].includes(e.statusCode))
+              return run("delete from subs where endpoint=?", row.endpoint);
+          }),
+      );
   return b;
 }
+protect(app);
 app.use(express.json({ limit: "8kb" }));
+app.use("/api", (req, res, next) => {
+  if (
+    req.body !== undefined &&
+    (!req.body ||
+      Array.isArray(req.body) ||
+      typeof req.body !== "object" ||
+      JSON.stringify(req.body).includes("\\u0000"))
+  )
+    return err(res, 400, "Expected a JSON object without null characters");
+  next();
+});
 app.use(express.static("public"));
 for (let [url, file] of Object.entries({
   "icons.js": "lucide/dist/umd/lucide.min.js",
@@ -703,21 +818,27 @@ app.get("/api/ready", async (r, res) => {
   }
 });
 app.get("/api/health", async (r, res) => res.json({ status: "ok" }));
-app.post(["/api/auth/signup", "/api/auth/login"], async (r, res) => {
+app.post(["/api/auth/signup", "/api/auth/login"], authLimit, async (r, res) => {
   let { email, name, password } = r.body || {};
   email = str(email).toLowerCase();
   name = str(name);
   if (
-    !/^\S+@\S+\.\S+$/.test(email) ||
+    email.length > 254 ||
+    !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
     typeof password !== "string" ||
     password.length < 8 ||
     password.length > 128
   )
     return err(res, 400, "Enter an email and an 8–128 character password.");
+  if (
+    r.path.toLowerCase().replace(/\/$/, "").endsWith("signup") &&
+    (!password.trim() || /[\x00-\x1f\x7f]/.test(name))
+  )
+    return err(res, 400, "Check your name and password");
   let u = await get("select * from users where email=?", email),
     salt = u?.salt || random(),
     hash = await promisify(scrypt)(password, salt, 64);
-  if (r.path.endsWith("signup")) {
+  if (r.path.toLowerCase().replace(/\/$/, "").endsWith("signup")) {
     if (!name || name.length > 32)
       return err(res, 400, "Name must be 1–32 characters");
     if (
@@ -752,18 +873,18 @@ if (process.argv[2] === "promote") {
   console.log(result.rowCount ? "Admin role granted" : "Account not found");
   process.exit(result.rowCount ? 0 : 1);
 }
+const matchCards = coalesce(() =>
+  Promise.all(streams.map(async (id) => ({ id, ...(await state(id)) }))),
+);
 app.get("/api/matches", async (r, res) =>
-  res.json({
-    matches: await Promise.all(
-      streams.map(async (id) => ({ id, ...(await state(id)) })),
-    ),
-  }),
+  res.json({ matches: await matchCards() }),
 );
 const base = "/api/matches/:stream";
 app.param("stream", (r, res, next, value) =>
   streams.includes(value) ? next() : err(res, 404, "Unknown match"),
 );
 app.get(base + "/balls", async (r, res) => {
+  if (!validCursor(r.query.since)) return err(res, 400, "Invalid cursor");
   let n = Number(r.query.since || 0);
   if (!Number.isSafeInteger(n) || n < 0) return err(res, 400, "Invalid cursor");
   res.type("json");
@@ -772,13 +893,9 @@ app.get(base + "/balls", async (r, res) => {
   const end = (await state(r.params.stream)).seq;
   async function drain() {
     if (res.destroyed) return;
-    const batch = await all(
-      "select seq,data from balls where stream=? and seq>? and seq<=? order by seq limit 100",
-      r.params.stream,
-      n,
-      end,
-    );
+    const batch = await replayBatch(r.params.stream, n, end, 100);
     for (let row of batch) {
+      if (row.seq !== n + 1) throw Error("Sequence gap");
       n = row.seq;
       let ok = res.write(sep + json(row));
       sep = ",";
@@ -787,7 +904,10 @@ app.get(base + "/balls", async (r, res) => {
         return;
       }
     }
-    if (batch.length === 100) return setImmediate(resume);
+    if (n < end) {
+      if (!batch.length) throw Error("Missing delivery");
+      return setImmediate(resume);
+    }
     res.end("]}");
   }
   function resume() {
@@ -814,8 +934,11 @@ app.get(base + "/analytics", async (r, res) => {
         );
   if (!match) return err(res, 404, "Match not found");
   // Project only fields used by the scorecard; one consistent delivery query.
-  const rows = await all(
-    `
+  const rows = await fixtureAnalytics(
+    match.id,
+    () =>
+      all(
+        `
     select data - 'score' - 'commentary' - 'ai' - 'time' || jsonb_build_object(
       'score',jsonb_build_object('team',data->'score'->'team','done',data->'score'->'done',
         'declared',data->'score'->'declared','active',coalesce((
@@ -826,8 +949,26 @@ app.get(base + "/analytics", async (r, res) => {
       data->'score'->'sides' as sides
     from balls where match_id=? and stream=? order by seq
   `,
-    match.id,
-    stream,
+        match.id,
+        stream,
+      ),
+    ({ data: b }) => {
+      const { score, commentary, ai, time, ...rest } = b;
+      return {
+        sides: score.sides,
+        data: {
+          ...rest,
+          score: {
+            team: score.team,
+            done: score.done,
+            declared: score.declared ?? null,
+            active: (score.pair || [])
+              .filter((p) => p >= 0 && p <= 10)
+              .map((p) => score.players?.[p]?.name ?? null),
+          },
+        },
+      };
+    },
   );
   const sides = rows.at(-1)?.sides || ["India", "Australia"];
   res.json({
@@ -844,11 +985,14 @@ app.get(base + "/chat", async (r, res) =>
   res.json({ messages: await history(r.params.stream) }),
 );
 app.use(async (r, res, next) => {
-  r.user = await get(
-    "select users.id,name,role from sessions join users on uid=users.id where token=? and expiry>?",
-    digest(r.headers.authorization?.match(/^Bearer (.+)$/)?.[1] || ""),
-    Date.now(),
-  );
+  const token = r.headers.authorization?.match(/^Bearer (.+)$/)?.[1];
+  r.user = token
+    ? await get(
+        "select users.id,name,role from sessions join users on uid=users.id where token=? and expiry>?",
+        digest(token),
+        Date.now(),
+      )
+    : undefined;
   next();
 });
 const historicalAnswer = historyRoutes(app);
@@ -892,6 +1036,15 @@ app.post("/api/logout", async (r, res) => {
   );
   res.json({ ok: true });
 });
+app.get(base + "/picks", async (r, res) =>
+  res.json({
+    picks: await all(
+      'select p.* from picks p join innings i on p.innings=i.id join matches m on i.match_id=m.id where m.stream=? and uid=? order by p.innings desc,"over" desc limit 10',
+      r.params.stream,
+      r.user.id,
+    ),
+  }),
+);
 app.post(base + "/simulate", async (r, res) =>
   r.user.role === "admin"
     ? res.json(await tick(r.params.stream))
@@ -899,6 +1052,8 @@ app.post(base + "/simulate", async (r, res) =>
 );
 app.post(base + "/predictions", async (r, res) => {
   const { innings, over, bucket } = r.body || {};
+  if (!Number.isSafeInteger(innings) || !Number.isSafeInteger(over))
+    return err(res, 400, "Expected integer innings and over");
   if (!["0-5", "6-10", "11+"].includes(bucket))
     return err(res, 400, "Invalid bucket");
   const reason = await tx(async () => {
@@ -947,8 +1102,8 @@ app.post(base + "/chat", async (r, res) => {
   )
     return err(res, 429, "Wait 10 seconds before sending more");
   let verdict = await matchAI.moderate(text);
-  
-if (verdict !== "ALLOW")
+
+  if (verdict !== "ALLOW")
     return verdict === "BLOCK"
       ? err(res, 422, "Please keep it respectful")
       : err(res, 503, "Moderation unavailable");
@@ -972,23 +1127,59 @@ if (verdict !== "ALLOW")
 app.post(base + "/ask", async (r, res) => {
   let q = str(r.body?.question);
   if (!q || q.length > 300) return err(res, 400, "Ask a shorter question");
+  const snapshot = await state(r.params.stream);
+  const stat = await matchStats(q, snapshot, r.params.stream, all);
+  if (stat) return res.json({ answer: stat });
   let answer = await historicalAnswer(q, r.params.stream);
   if (answer) return res.json({ answer });
-  res.json({answer:await matchAI.answer(q,await state(r.params.stream))});
+  const status = {};
+  res.json({
+    answer: await matchAI.answer(q, snapshot, status),
+    ...status,
+  });
 });
-app.get("/api/admin/ai/usage",async(r,res)=>{
- if(r.user?.role!=="admin")return err(res,403,"Admin only");
- res.json(await matchAI.usage());
+app.get("/api/admin/ai/usage", async (r, res) => {
+  if (r.user?.role !== "admin") return err(res, 403, "Admin only");
+  const usage = await matchAI.usage();
+  const recent = await all(
+    "select stream,count(*) n,count(*) filter(where data->>'ai'='true') enhanced from (select stream,data from balls where stream=? order by seq desc limit 80) b group by stream",
+    r.query.stream && streams.includes(r.query.stream)
+      ? r.query.stream
+      : "demo",
+  );
+  res.json({
+    ...usage,
+    recent: recent[0] || { n: 0, enhanced: 0 },
+    redis: !!(pub?.isReady && sub?.isReady),
+    connections: ws.clients.size,
+    uptime: Math.floor(process.uptime()),
+    redisConfigured: !!env.REDIS_URL,
+    database: {
+      connected: pool.totalCount,
+      idle: pool.idleCount,
+      waiting: pool.waitingCount,
+    },
+    simulator:
+      env.FOLLOWER === "1"
+        ? "follower"
+        : env.MANUAL === "1"
+          ? "manual"
+          : "automatic",
+    feeds: await Promise.all(
+      streams.map(async (id) => {
+        const b = await latestBall(id);
+        return {
+          id,
+          seq: b?.seq ?? 0,
+          ageMs: b ? Math.max(0, Date.now() - b.time) : null,
+        };
+      }),
+    ),
+  });
 });
 app.post(base + "/push", async (r, res) => {
   let p = r.body;
-  if (
-    !/^https:\/\/(fcm\.googleapis\.com|[a-z0-9.-]+\.notify\.windows\.com|updates\.push\.services\.mozilla\.com|[a-z0-9.-]*push\.apple\.com)\//i.test(
-      p?.endpoint,
-    ) ||
-    !p.keys
-  )
-    return err(res, 400, "Unsupported push service");
+  if (!validPush(p)) return err(res, 400, "Unsupported push service");
   await run(
     "insert into subs values(?,?) on conflict(endpoint) do update set data=excluded.data",
     p.endpoint,
@@ -999,61 +1190,122 @@ app.post(base + "/push", async (r, res) => {
 app.use((e, r, res, n) => {
   console.error(e.code || e.name);
   if (res.headersSent) return res.destroy();
-  err(res, e.status || 500, "Request failed");
+  const status =
+    e.status === 413
+      ? 413
+      : e.status === 400
+        ? 400
+        : e.status === 415
+          ? 415
+          : 500;
+  err(
+    res,
+    status,
+    {
+      400: "Invalid request or JSON",
+      413: "Request exceeds 8 KB",
+      415: "Unsupported content type",
+    }[status] || "Service error. Please retry shortly.",
+  );
 });
+let cleanupJob;
+function cleanup() {
+  if (!cleanupJob)
+    cleanupJob = run("delete from sessions where expiry<=?", Date.now())
+      .catch((e) => console.warn("Session cleanup failed", e.code || e.name))
+      .finally(() => {
+        cleanupJob = null;
+      });
+}
+cleanup();
+const cleanupTimer = setInterval(cleanup, 3600000);
+cleanupTimer.unref();
 let timer;
 let shuttingDown = false;
-const activeTicks = new Set();
+const activeTicks = new Map();
 
 function safeTick(stream) {
-    if (shuttingDown) return;
+  if (shuttingDown || activeTicks.has(stream)) return;
 
-    const task = tick(stream, true)
-        .catch((e) => {
-            console.error("Tick failed:", stream, e);
-        })
-        .finally(() => {
-            activeTicks.delete(task);
-        });
+  const task = tick(stream, true)
+    .catch((e) => {
+      console.error("Tick failed:", stream, e.code || e.name);
+    })
+    .finally(() => {
+      activeTicks.delete(stream);
+    });
 
-    activeTicks.add(task);
+  activeTicks.set(stream, task);
 }
 
 if (env.FOLLOWER !== "1") {
-    for (const stream of streams)
-        if (!(await latestBall(stream)))
-            await tick(stream, true);
+  for (const stream of streams)
+    if (!(await latestBall(stream))) await tick(stream, true);
 
-    if (env.MANUAL !== "1")
-        timer = setInterval(() => {
-            for (const stream of streams)
-                safeTick(stream);
-        }, 2000);
+  if (env.MANUAL !== "1")
+    timer = setInterval(() => {
+      for (const stream of streams) safeTick(stream);
+    }, 2000);
+}
+let archiveJob = null,
+  archiveTimer;
+if (
+  env.ARCHIVE_AFTER_DAYS !== undefined &&
+  env.ARCHIVE_AFTER_DAYS !== "" &&
+  env.FOLLOWER !== "1"
+) {
+  const days = Number(env.ARCHIVE_AFTER_DAYS);
+  if (!Number.isSafeInteger(days) || days < 1 || days > 36500)
+    throw Error("Invalid ARCHIVE_AFTER_DAYS");
+  archiveTimer = setInterval(() => {
+    if (shuttingDown || archiveJob) return;
+    archiveJob = archiveCandidates(days, 3)
+      .then(async (candidates) => {
+        for (const m of candidates) {
+          if (shuttingDown) break;
+          await archiveMatch(m.id, days);
+        }
+      })
+      .catch((e) =>
+        console.error("Archive maintenance failed", e.code || e.name),
+      )
+      .finally(() => (archiveJob = null));
+  }, 5 * 60000);
 }
 async function shutdown() {
-    if (shuttingDown) return;
+  if (shuttingDown) return;
 
-    shuttingDown = true;
+  shuttingDown = true;
 
-    clearInterval(timer);
-    clearInterval(heartbeat);
+  clearInterval(timer);
+  clearInterval(cleanupTimer);
+  clearInterval(heartbeat);
+  clearInterval(reconciliation);
+  clearInterval(archiveTimer);
 
-    for (const c of ws.clients) c.terminate();
+  for (const c of ws.clients) c.terminate();
 
-    http.close(async () => {
-        try {
-            await Promise.allSettled([...activeTicks]);
+  http.close(async () => {
+    try {
+      await Promise.allSettled([
+        ...activeTicks.values(),
+        ...activeReplays,
+        reconciling,
+        archiveJob,
+        cleanupJob,
+      ]);
+      await Promise.allSettled([...backgroundJobs, matchAI.drain()]);
 
-            sub?.destroy();
-            pub?.destroy();
+      sub?.destroy();
+      pub?.destroy();
 
-            await pool.end();
+      await pool.end();
 
-            console.log("Server stopped safely");
-        } catch (e) {
-            console.error("Shutdown error:", e);
-        }
-    });
+      console.log("Server stopped safely");
+    } catch (e) {
+      console.error("Shutdown error:", e);
+    }
+  });
 }
 process.once("SIGTERM", shutdown);
 process.once("SIGINT", shutdown);
