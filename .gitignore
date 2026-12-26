@@ -19,3 +19,12 @@ node_modules/
 *.dump
 *.log
 backups/
+
+node_modules/
+.env
+.env.*
+!.env.example
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.bak
