@@ -1,3 +1,11 @@
+import { connectionMessage, announceDelivery, initPolish } from "./polish.js";
+import { fanZone } from "./fans.js";
+import {
+  initExperience,
+  updateExperience,
+  animateDelivery,
+  matchesFilter,
+} from "./match-experience.js";
 import { compact, fixtureId, celebration } from "./analytics.js";
 import { showAnalytics } from "./analytics-view.js";
 const $ = (id) => document.getElementById(id),
@@ -13,6 +21,26 @@ let base = "/api/matches/" + selected,
   epoch = 0,
   retry;
 const cards = new Map();
+function alignSelectedCard() {
+  const list = $("cards"),
+    card = $(selected);
+  if (!card) return;
+  list.scrollLeft +=
+    card.getBoundingClientRect().left - list.getBoundingClientRect().left - 3;
+}
+window.addEventListener("resize", () =>
+  requestAnimationFrame(alignSelectedCard),
+);
+function markFavourite(team) {
+  for (const [id, s] of cards) {
+    const el = $(id).querySelector(".mark");
+    if (!el) continue;
+    el.classList.toggle("starred", !!team && s.sides?.includes(team));
+    el.title = el.classList.contains("starred")
+      ? "Favourite team · " + team
+      : "";
+  }
+}
 function updateCard(id, s, x) {
   if (!feeds.includes(id) || !s?.seq || s.seq < (cards.get(id)?.seq || 0))
     return;
@@ -63,6 +91,7 @@ function updateCard(id, s, x) {
         "</b>"
       : "<b>CRR " + s.rate + "</b>") +
     "</span>";
+  markFavourite(data?.user?.favourite);
 }
 function choose(id) {
   if (selected === id) return;
@@ -91,6 +120,7 @@ function choose(id) {
   $("content").hidden = true;
   $("loader").hidden = false;
   $("status").textContent = "Connecting";
+  $("connection-note").hidden = true;
   $("loader").querySelector("p").textContent = "Opening match…";
   start();
 }
@@ -183,7 +213,7 @@ function ground() {
     for (let j = 0; j < 3; j++) rect(x + j * 2, 263, 1, 14, "#fff");
 }
 ground();
-lucide.createIcons();
+globalThis.lucide?.createIcons();
 let watchdog,
   saveAt = 0;
 let data,
@@ -195,6 +225,16 @@ let data,
   connected = false;
 const latest = () => balls.at(-1)?.score;
 let reconnects = 0;
+let commentaryFilter = "all";
+initExperience();
+$("commentary-filter").addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-filter]");
+  if (!btn) return;
+  commentaryFilter = btn.dataset.filter;
+  for (const b of $("commentary-filter").querySelectorAll("button"))
+    b.setAttribute("aria-pressed", String(b === btn));
+  showFeed();
+});
 async function api(path, body) {
   const sentToken = sessionStorage.token;
 
@@ -324,7 +364,7 @@ function render() {
   $("recent").innerHTML =
     recent.map((b) => dot(b.x)).join("") +
     dot("-").repeat(6 - recent.filter((b) => b.legal).length);
-  $("total").textContent = last.total + " runs";
+  $("total").textContent = last.total + (last.total === 1 ? " run" : " runs");
   $("rates").textContent =
     "CRR   " +
     s.rate +
@@ -337,6 +377,8 @@ function render() {
     (data.ai
       ? "Gemini configured · local fallback ready"
       : "Local commentary, chat filter and stats");
+  updateExperience(s, balls, selected);
+  fans.update(base, s, balls.at(-1));
   showFeed();
   predict();
 }
@@ -396,30 +438,35 @@ function showFeed() {
   let s = latest();
   if (!s) return;
   const root = $("feed");
+  $("commentary-filter").hidden = mode !== "feed";
   if (mode === "feed") {
     root.classList.remove("advanced-feed");
-    root.innerHTML = balls
-      .filter((b) => b.innings === s.innings)
-      .slice(-30)
-      .reverse()
-      .map(
-        (b) =>
-          '<div class="row"><time>' +
-          (b.over - 1) +
-          "." +
-          b.ball +
-          "</time>" +
-          dot(b.x) +
-          "<div><b>" +
-          esc(b.bowler) +
-          " to " +
-          esc(b.batter) +
-          "</b><p>" +
-          (b.ai ? "✦ " : "") +
-          esc(b.commentary) +
-          "</p></div></div>",
-      )
-      .join("");
+    root.innerHTML =
+      balls
+        .filter(
+          (b) => b.innings === s.innings && matchesFilter(b, commentaryFilter),
+        )
+        .slice(-30)
+        .reverse()
+        .map(
+          (b) =>
+            '<div class="row"><time>' +
+            (b.over - 1) +
+            "." +
+            b.ball +
+            "</time>" +
+            dot(b.x) +
+            "<div><b>" +
+            esc(b.bowler) +
+            " to " +
+            esc(b.batter) +
+            "</b><p>" +
+            (b.ai ? "✦ " : "") +
+            esc(b.commentary) +
+            "</p></div></div>",
+        )
+        .join("") ||
+      '<p class="pad">No matching deliveries in the recent feed.</p>';
     return;
   }
   root.classList.add("advanced-feed");
@@ -532,7 +579,7 @@ function panels() {
       .map(
         (r, i) =>
           '<div class="row"><b>' +
-          (i + 1) +
+          (["🥇", "🥈", "🥉"][i] || i + 1) +
           "</b><div>" +
           esc(r.name) +
           "</div><b>" +
@@ -555,7 +602,7 @@ function panels() {
       data.summary.highlights.map((t) => "<p>" + esc(t) + "</p>").join("") +
       "</div>";
   }
-  lucide.createIcons();
+  globalThis.lucide?.createIcons();
 }
 function save(force = false) {
   if (!force && Date.now() - saveAt < 4000) return;
@@ -577,8 +624,7 @@ async function start() {
   const version = ++epoch;
   if (!data || connected) resetAnalytics();
   for (const id of feeds) $(id).setAttribute("aria-pressed", id === selected);
-  if (!cards.size)
-    $("cards").scrollLeft = $(selected).offsetLeft - $("demo").offsetLeft;
+  alignSelectedCard();
   const refresh = () =>
     api("/api/matches")
       .then((d) => {
@@ -597,6 +643,7 @@ async function start() {
     }
     if (!connected && data) resetAnalytics();
     data = snapshot;
+    fans.reset();
     updateCard(selected, data.balls.at(-1)?.score);
     if (!snapshot.balls.length) throw Error("Waiting for first ball");
     if (!previous || previous > data.balls.at(-1)?.seq) {
@@ -623,6 +670,7 @@ async function start() {
         (previous || latest()?.seq || 0),
     );
     let lastEvent = Date.now();
+    if (!connected) $("live").textContent = "SYNCING";
     const targetSeq = snapshot.balls.at(-1).seq;
     function synced() {
       if (version !== epoch) return;
@@ -632,6 +680,7 @@ async function start() {
       $("cards").classList.remove("waiting");
       $("status").textContent = "● Connected";
       $("live").textContent = "● LIVE";
+      $("connection-note").hidden = true;
     }
     socket.onopen = () => {
       if (version !== epoch) return;
@@ -664,6 +713,7 @@ async function start() {
       } catch {
         return;
       }
+      if (m.type === "crowd") return fans.receive(m);
       if (m.type === "ball") lastEvent = Date.now();
       if (m.type === "card" || m.type === "ball")
         updateCard(m.stream || selected, m.score, m.x);
@@ -681,15 +731,12 @@ async function start() {
         if (!connected && m.seq < targetSeq) return;
         render();
         save();
-        let d = $("recent").querySelectorAll(".ball:not(.blank)");
-        d[d.length - 1]?.classList.add("pop");
-        const event = celebration(m, previousScore);
-        if (event && Date.now() - m.time < 2000) {
-          const el = $("impact");
-          el.textContent = event;
-          el.className = "";
-          void el.offsetWidth;
-          el.className = "show";
+        if (connected && !document.hidden && Date.now() - m.time < 2000) {
+          animateDelivery(m, selected);
+          const event = celebration(m, previousScore);
+          if (event) announceDelivery(event, m);
+          let d = $("recent").querySelectorAll(".ball:not(.blank)");
+          d[d.length - 1]?.classList.add("pop");
         }
       } else if (m.type === "commentary") {
         let b = balls.find((b) => b.seq === m.seq);
@@ -757,6 +804,10 @@ function offline() {
     Math.random() * 400;
   $("status").textContent =
     "Offline · retrying in " + Math.ceil(delay / 1000) + "s";
+  const message = connectionMessage(balls.at(-1)?.time, !!latest());
+  $("connection-title").textContent = message.title;
+  $("connection-detail").textContent = message.detail;
+  $("connection-note").hidden = false;
   retry = setTimeout(start, delay);
 }
 function signed() {
@@ -868,6 +919,7 @@ function authView() {
     ? "Already registered? Sign in"
     : "New fan? Create account";
   $("logout").hidden = !u;
+  $("accountfan").hidden = !u;
   $("simulate").hidden = u?.role !== "admin";
   $("metrics").hidden = u?.role !== "admin";
   if (u?.role === "admin") refreshMetrics();
@@ -984,4 +1036,26 @@ $("bell").onclick = async () => {
     toast("Allow notifications on HTTPS in a supported browser");
   }
 };
+const fans = fanZone({
+  api,
+  signed,
+  toast,
+  user: () => data?.user,
+  markFavourite,
+});
+initPolish();
+$("reconnect-now").onclick = () => {
+  if (connected) return;
+  clearTimeout(retry);
+  if (socket) {
+    socket.onclose = null;
+    socket.onmessage = null;
+    socket.close();
+  }
+  $("connection-title").textContent = "Reconnecting…";
+  start();
+};
+window.addEventListener("online", () => {
+  if (!connected && !$("connection-note").hidden) $("reconnect-now").click();
+});
 start();

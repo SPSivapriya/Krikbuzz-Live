@@ -35,3 +35,8 @@ jobs:
       - run: npm run test:phase8
       - run: npm run test:phase9
       - run: npm run test:phase10
+      - run: node phase11-test.mjs
+      - run: node phase12-test.mjs
+      - run: node phase13-test.mjs
+      - run: node test-runner.js phase14-test.mjs
+      - run: node phase15-test.mjs

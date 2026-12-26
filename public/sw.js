@@ -1,4 +1,4 @@
-const cache = "krik-phase10-v1";
+const cache = "krik-phase15-v1";
 self.oninstall = (e) =>
   e.waitUntil(
     caches
@@ -7,6 +7,22 @@ self.oninstall = (e) =>
         c.addAll([
           "/",
           "/app.js",
+          "/fans.js",
+          "/fans.css",
+          "/polish.css",
+          "/polish.js",
+          "/history.html",
+          "/history.js",
+          "/replay.js",
+          "/replay.css",
+          "/profiles.html",
+          "/profiles.js",
+          "/profiles.css",
+          "/profile-stats.js",
+          "/rosters.js",
+          "/experience.css",
+          "/match-experience.js",
+          "/theme.js",
           "/analytics.js",
           "/analytics-view.js",
           "/analytics.css",
@@ -42,12 +58,28 @@ self.onactivate = (e) =>
       ),
   );
 self.onfetch = (e) => {
-  if (!new URL(e.request.url).pathname.startsWith("/api/"))
-    e.respondWith(
-      fetch(e.request).catch(() =>
-        caches.match(e.request, { ignoreSearch: true }),
-      ),
-    );
+  const url = new URL(e.request.url);
+  if (
+    e.request.method !== "GET" ||
+    url.origin !== self.location.origin ||
+    url.pathname === "/api" ||
+    url.pathname.startsWith("/api/") ||
+    e.request.headers.has("Authorization")
+  )
+    return;
+  e.respondWith(
+    fetch(e.request).catch(async () => {
+      const stored = await caches.open(cache);
+      const path = url.pathname === "/index.html" ? "/" : url.pathname;
+      return (
+        (await stored.match(path)) ||
+        new Response("Offline. Reconnect to load this page.", {
+          status: 503,
+          headers: { "Content-Type": "text/plain" },
+        })
+      );
+    }),
+  );
 };
 self.onpush = (e) =>
   e.waitUntil(

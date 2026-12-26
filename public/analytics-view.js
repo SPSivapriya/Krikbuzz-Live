@@ -436,4 +436,24 @@ export function showAnalytics(root, mode, data, chosen, s, onChoose, dot) {
         ),
       )
       .join("");
+
+  if (mode === "card" || mode === "squads") {
+    for (const cell of body.querySelectorAll(".stat-table tbody th")) {
+      const label = cell.textContent;
+      for (const [team, players] of Object.entries(data.squads || {})) {
+        const player = players.find(
+          (p) => label === p.name || label.startsWith(p.name + " "),
+        );
+        if (!player) continue;
+        const link = document.createElement("a");
+        link.href =
+          "/profiles.html?" +
+          new URLSearchParams({ team, player: player.name });
+        link.textContent = player.name;
+        link.style.color = "var(--accent)";
+        cell.replaceChildren(link, label.slice(player.name.length));
+        break;
+      }
+    }
+  }
 }

@@ -1,3 +1,4 @@
+import { replay, compare } from "./replay.js";
 const view = document.getElementById("view"),
   root = "/api/history/matches",
   fmt = (n) => Math.floor(n / 6) + "." + (n % 6);
@@ -15,8 +16,9 @@ function url(changes) {
   for (let [k, v] of Object.entries(changes)) v ? q.set(k, v) : q.delete(k);
   return "?" + esc(q.toString());
 }
-async function fetchData(path) {
+async function fetchData(path, signal) {
   let response = await fetch(path, {
+    signal,
     headers: { Authorization: "Bearer " + (sessionStorage.token || "") },
   });
   if (!response.ok) throw Error("Unavailable");
@@ -56,7 +58,7 @@ function card(m) {
 function links(m, active) {
   return (
     '<div class="actions">' +
-    ["Scorecard", "Commentary", "Highlights"]
+    ["Scorecard", "Commentary", "Highlights", "Replay", "Compare"]
       .map(
         (t) =>
           '<a class="' +
@@ -76,7 +78,7 @@ async function list() {
   view.innerHTML =
     '<section class="banner"><h1>Match history</h1><p>' +
     d.total +
-    ' completed matches · Simulated series</p></section><div id="filters"><select aria-label="Filter by result" id="winner"><option value="">All results</option>' +
+    ' completed matches · Simulated series</p><a href="/profiles.html">Teams &amp; players →</a></section><div id="filters"><select aria-label="Filter by result" id="winner"><option value="">All results</option>' +
     Object.keys(clubs)
       .map((t) => '<option value="' + t + '">' + t + " wins</option>")
       .join("") +
@@ -175,6 +177,8 @@ async function detail(id) {
     '</article><article><div id="selectors" class="actions"></div><div id="body"></div></article>';
   let body = document.getElementById("body"),
     selectors = document.getElementById("selectors");
+  if (tab === "Compare") return compare(body, m.innings);
+  let stop = () => {};
   if (tab === "Highlights") {
     body.innerHTML = m.innings
       .map(
@@ -201,8 +205,33 @@ async function detail(id) {
       button.onclick = () => select(item);
       selectors.append(button);
     }
+    if (tab === "Replay") {
+      stop();
+      stop = replay(body, i, (cursor, signal) =>
+        fetchData(
+          root + "/" + m.id + "/balls?limit=100&innings=" + i.id + cursor,
+          signal,
+        ),
+      );
+      return;
+    }
     if (tab !== "Commentary") {
       body.innerHTML = stats(i);
+      const teams = [i.team, m.innings.find((v) => v.team !== i.team)?.team];
+      body.querySelectorAll("table").forEach((table, j) => {
+        if (!teams[j]) return;
+        table.querySelectorAll("tbody tr").forEach((tr, k) => {
+          const name = (j ? i.bowling : i.players)[k].name,
+            cell = tr.cells[0];
+          const a = document.createElement("a");
+          a.href =
+            "/profiles.html?" +
+            new URLSearchParams({ team: teams[j], player: name });
+          a.style.color = "var(--accent)";
+          a.textContent = name;
+          cell.replaceChildren(a, cell.textContent.slice(name.length));
+        });
+      });
       return;
     }
     body.innerHTML = '<div></div><button class="btn">Load older balls</button>';

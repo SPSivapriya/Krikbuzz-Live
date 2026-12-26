@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Teams &amp; players · Krikbuzz Live</title>
+    <link rel="icon" href="ball.svg" />
+    <link rel="stylesheet" href="style.css" />
+    <link rel="stylesheet" href="experience.css" />
+    <link rel="stylesheet" href="polish.css" />
+    <link rel="stylesheet" href="profiles.css" />
+    <script src="theme.js"></script>
+    <script src="clubs.js"></script>
+    <script type="module" src="profiles.js"></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#page-content">Skip to content</a>
+    <header>
+      <div class="wrap top13">
+        <a href="/"><img src="ball.svg" alt="" width="30" />krikbuzz</a
+        ><a href="/">Live</a><a href="/history.html">History</a
+        ><button id="theme-toggle">Dark</button>
+      </div>
+    </header>
+    <main tabindex="-1" id="page-content" class="wrap p13">
+      <a id="back" href="/">← Live matches</a>
+      <section class="intro">
+        <small>SIMULATED CRICKET</small>
+        <h1>Teams &amp; players</h1>
+        <div id="subtitle"></div>
+      </section>
+      <div id="directory"></div>
+      <div id="panel" hidden>
+        <div class="controls">
+          <label
+            >Format
+            <select id="format">
+              <option value="">All formats</option>
+              <option>T20</option>
+              <option>ODI</option>
+              <option>Test</option>
+              <option>T5</option>
+            </select></label
+          >
+          <label
+            >Head-to-head
+            <select id="against">
+              <option value="">All opponents</option>
+            </select></label
+          >
+        </div>
+        <p id="status" role="status"></p>
+        <div id="summary"></div>
+        <div id="recent"></div>
+        <button id="more" hidden>Load more</button>
+      </div>
+      <div id="squad"></div>
+    </main>
+  </body>
+</html>

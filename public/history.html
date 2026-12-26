@@ -6,7 +6,11 @@
     <title>Match history • Krikbuzz Live</title>
     <link rel="stylesheet" href="style.css" />
     <link rel="icon" href="ball.svg" />
-    <script defer src="history.js"></script>
+    <link rel="stylesheet" href="replay.css" />
+    <script type="module" src="history.js"></script>
+    <link rel="stylesheet" href="experience.css" />
+    <link rel="stylesheet" href="polish.css" />
+    <script src="theme.js"></script>
     <style>
       main.wrap {
         max-width: 990px;
@@ -152,15 +156,19 @@
     <script src="clubs.js"></script>
   </head>
   <body>
+    <a class="skip-link" href="#page-content">Skip to content</a>
     <header>
       <div class="wrap bar">
         <strong
           ><img src="ball.svg" width="35" alt="" />krikbuzz
           <em>LIVE</em></strong
         ><a href="/">← Live match</a>
+        <button id="theme-toggle" type="button" aria-pressed="false">
+          Dark
+        </button>
       </div>
     </header>
-    <main class="wrap">
+    <main tabindex="-1" id="page-content" class="wrap">
       <div id="view" aria-live="polite"></div>
     </main>
   </body>

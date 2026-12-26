@@ -96,6 +96,12 @@ export async function migrate() {
       );
       await run("insert into schema_versions values(3)");
     }
+    if (!(await get("select 1 from schema_versions where version=4"))) {
+      await run(
+        readFileSync(new URL("./migrations/004.sql", import.meta.url), "utf8"),
+      );
+      await run("insert into schema_versions values(4)");
+    }
   });
 }
 export async function verify() {

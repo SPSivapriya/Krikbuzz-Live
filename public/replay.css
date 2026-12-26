@@ -1,0 +1,118 @@
+.rp {
+  color: var(--ink);
+  font-size: 14px;
+}
+.rp-score {
+  background: linear-gradient(120deg, #071e52, #1056c4);
+  border-radius: 16px;
+  color: white;
+  padding: 20px;
+  line-height: 1.5;
+}
+.rp-score small {
+  color: #e1eeff;
+  font-size: 14px;
+}
+.rp-score strong {
+  display: block;
+  font-size: clamp(24px, 5vw, 36px);
+  letter-spacing: -1px;
+  margin: 5px 0;
+}
+.rp-score p {
+  margin: 4px 0 0;
+  color: #e1eeff;
+}
+.rp input[type="range"] {
+  width: 100%;
+  accent-color: var(--accent);
+  padding: 0;
+  height: 36px;
+  cursor: pointer;
+  margin: 6px 0;
+}
+.rp-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-bottom: 16px;
+}
+.rp-controls .btn,
+.rp-controls select {
+  padding: 10px;
+  font-size: 13px;
+}
+.rp .rp-controls [data-play],
+.rp-controls
+  button:disabled:not([data-hit], [data-wicket], [data-back], [data-next]) {
+  background: #1459cc;
+  color: white;
+  opacity: 1;
+}
+.rp-plots,
+.rp-picks {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.rp-plots section,
+.rp-stats div {
+  background: var(--surface-soft);
+  padding: 14px;
+  border-radius: 12px;
+}
+.rp h3 {
+  margin: 0 0 14px;
+  font-size: 16px;
+}
+.rp-chart {
+  cursor: crosshair;
+  color: var(--accent);
+}
+.rp-chart svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+.rp-chart text {
+  fill: var(--soft-ink);
+  font: 11px Inter;
+}
+.rp summary {
+  cursor: pointer;
+  color: var(--accent);
+  font-weight: 600;
+}
+.rp-picks select {
+  min-width: 0;
+  width: 100%;
+  font-size: 13px;
+  padding: 10px 4px;
+}
+.rp-stats div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 9px;
+  font-weight: 700;
+  font-size: 17px;
+}
+.rp-stats span:nth-child(2) {
+  font-size: 13px;
+  color: var(--soft-ink);
+}
+@media (max-width: 660px) {
+  .rp-plots {
+    grid-template-columns: 1fr;
+  }
+  .rp-score {
+    padding: 14px;
+  }
+  .rp-controls .btn,
+  .rp-controls select {
+    padding: 9px 7px;
+  }
+  .rp-picks {
+    gap: 5px;
+  }
+}

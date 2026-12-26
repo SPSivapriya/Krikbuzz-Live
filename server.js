@@ -1,3 +1,4 @@
+import { fanRoutes } from "./fans.js";
 import { matchStats } from "./match-stats.js";
 import {
   protect,
@@ -119,8 +120,8 @@ async function transition(stream, s) {
     available.slice(0, 2),
   );
 }
-if (!(await get("select 1 from schema_versions where version=3")))
-  throw Error("Phase 8 needs npm run db:migrate before npm start");
+if (!(await get("select 1 from schema_versions where version=4")))
+  throw Error("Phase 14 needs npm run db:migrate before npm start");
 const vapid = await tx(async () => {
   await lock();
   await run(
@@ -988,7 +989,7 @@ app.use(async (r, res, next) => {
   const token = r.headers.authorization?.match(/^Bearer (.+)$/)?.[1];
   r.user = token
     ? await get(
-        "select users.id,name,role from sessions join users on uid=users.id where token=? and expiry>?",
+        "select users.id,name,role,f.team favourite from sessions join users on sessions.uid=users.id left join fan_favourites f on f.uid=users.id where token=? and expiry>?",
         digest(token),
         Date.now(),
       )
@@ -996,6 +997,7 @@ app.use(async (r, res, next) => {
   next();
 });
 const historicalAnswer = historyRoutes(app);
+fanRoutes(app, { base, state, emit, err, streams });
 app.get(base, async (r, res) =>
   res.json({
     balls: (

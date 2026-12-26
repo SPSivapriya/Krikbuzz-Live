@@ -1,0 +1,197 @@
+.top13,
+.top13 a,
+.controls,
+.tile,
+.game {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.top13 {
+  min-height: 68px;
+}
+.top13 a:first-child {
+  font-weight: 900;
+  font-style: italic;
+  margin-right: auto;
+  font-size: 23px;
+  letter-spacing: -1px;
+  gap: 6px;
+}
+main.p13 {
+  max-width: 1000px;
+  margin: 22px auto 80px;
+  overflow-wrap: anywhere;
+}
+.p13 #back,
+.p13 .tile > span:last-child {
+  color: var(--accent);
+}
+.p13 .intro {
+  background:
+    linear-gradient(95deg, #041f58 0%, #084fc1e8 80%),
+    url("ball.svg") right 10% center/160px no-repeat;
+  color: white;
+  padding: 28px 24px;
+  border-radius: 18px;
+  margin: 16px 0 20px;
+}
+.intro small {
+  color: #d3e6ff;
+  font-weight: 700;
+  letter-spacing: 1.7px;
+}
+.p13 h1 {
+  font-size: clamp(25px, 4vw, 36px);
+  margin: 9px 0 3px;
+  letter-spacing: -1px;
+}
+.p13 h2 {
+  height: auto;
+  font-size: 19px;
+  padding: 0;
+  border: 0;
+  margin: 24px 0 14px;
+}
+.p13 input,
+.p13 select,
+.p13 .tile,
+.metrics13 div,
+.game {
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+  padding: 16px;
+  color: var(--ink);
+}
+.p13 input {
+  width: 100%;
+  margin-bottom: 16px;
+}
+.p13 select {
+  max-width: 100%;
+  font: inherit;
+  padding: 10px;
+  border-radius: 8px;
+}
+.controls {
+  flex-wrap: wrap;
+}
+.controls label {
+  display: grid;
+  gap: 6px;
+  font-weight: 600;
+  flex: 1;
+}
+.tiles,
+.metrics13 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 275px), 1fr));
+  gap: 12px;
+}
+.tiles .tile:hover,
+.game:hover {
+  border-color: var(--accent);
+  transform: translateY(-2px);
+}
+.tile img {
+  width: 45px;
+  border-radius: 6px;
+}
+.tile span:last-child {
+  margin-left: auto;
+  font-size: 22px;
+}
+.avatar {
+  border-radius: 50%;
+  background: var(--surface-soft);
+  color: var(--accent);
+  width: 42px;
+  height: 42px;
+  display: grid;
+  place-items: center;
+}
+.p13 small:not(.intro small),
+#status {
+  display: block;
+  color: var(--soft-ink);
+  margin-top: 5px;
+  font-size: 13px;
+  font-weight: 400;
+}
+.p13 #status {
+  margin: 16px 0;
+}
+.metrics13 {
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+}
+.metrics13 strong {
+  display: block;
+  margin-top: 6px;
+  font-size: 25px;
+  color: var(--accent);
+}
+.game {
+  margin-bottom: 9px;
+  justify-content: space-between;
+}
+.game div {
+  min-width: 31%;
+}
+.game span {
+  text-align: right;
+  flex: 1;
+  font-weight: 500;
+}
+.game > b {
+  color: var(--accent);
+  background: var(--surface-soft);
+  padding: 7px;
+  border-radius: 8px;
+}
+.game .Win {
+  color: #067544;
+  background: #defaea;
+}
+.game .Loss {
+  color: #ac2542;
+  background: #ffebef;
+}
+#more {
+  background: #1259d2;
+  color: white;
+  padding: 12px 18px;
+  margin-top: 16px;
+}
+#more:disabled {
+  opacity: 0.65;
+}
+@media (max-width: 560px) {
+  .top13 {
+    gap: 9px;
+    font-size: 12px;
+  }
+  .top13 a:first-child {
+    font-size: 18px;
+  }
+  .top13 img {
+    width: 24px;
+  }
+  .p13 .intro {
+    padding: 20px;
+  }
+  .metrics13 {
+    grid-template-columns: 1fr 1fr;
+  }
+  .game {
+    padding: 12px;
+    gap: 8px;
+    font-size: 12px;
+  }
+  .game small {
+    font-size: 11px !important;
+  }
+  .controls label {
+    min-width: 0;
+  }
+}

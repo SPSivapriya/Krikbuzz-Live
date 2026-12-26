@@ -1,0 +1,131 @@
+#crowd {
+  scroll-margin-top: 90px;
+}
+#myfan {
+  margin-left: auto;
+  font-size: 13px;
+}
+#myfan,
+#fanpages button,
+.badges .earned {
+  background: var(--surface-soft);
+  color: var(--accent);
+}
+#fanvote {
+  display: grid;
+  gap: 7px;
+  margin: 12px 0 6px;
+}
+#fanvote button {
+  background: linear-gradient(
+    to right,
+    var(--rail) var(--fill),
+    var(--surface-soft) var(--fill)
+  );
+  text-align: left;
+}
+#fanreact,
+.fanmetrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+}
+#fanreact button,
+#fanvote button,
+#favteam {
+  padding: 11px 4px;
+  color: var(--ink);
+  border: 1px solid var(--border);
+  font: 600 14px Inter;
+}
+#fanvote button {
+  padding-left: 12px;
+}
+#crowd button[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+#crowd button:disabled {
+  cursor: default;
+}
+#fanmodal {
+  width: min(470px, 94vw);
+  max-height: 85dvh;
+  padding: 20px;
+  overflow-wrap: anywhere;
+  background: var(--surface);
+  color: var(--ink);
+}
+#fanclose {
+  float: right;
+  font-size: 22px;
+}
+#fanmodal h1 {
+  font-size: 24px;
+  margin: 6px 0;
+}
+#fanmodal p,
+#fanmodal small,
+#votecount {
+  color: var(--soft-ink);
+  font-size: 12px;
+  line-height: 1.5;
+}
+#fanmodal label,
+.fanpick,
+#fanpages:not([hidden]) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+#favteam {
+  background: var(--surface-soft);
+  border-radius: 8px;
+  max-width: 55%;
+}
+.fanmetrics {
+  margin: 16px 0 10px;
+  text-align: center;
+  background: var(--surface-soft);
+  padding: 12px 3px;
+  border-radius: 12px;
+}
+.fanmetrics b {
+  font-size: 18px;
+  color: var(--accent);
+}
+#fanmodal small {
+  display: block;
+}
+.badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.badges span {
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 12px;
+}
+.fanpick {
+  padding: 12px 0;
+  border-top: 1px solid var(--border);
+  font-size: 13px;
+}
+.fanpick div {
+  flex: 1;
+}
+.fanpick b:last-child {
+  min-width: 60px;
+  text-align: right;
+}
+#fanpages button:disabled {
+  opacity: 0.5;
+}
+.matchCard .mark.starred::before {
+  content: "★";
+  color: #e89609;
+  font-size: 16px;
+}
