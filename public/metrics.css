@@ -1,0 +1,55 @@
+#metrics[hidden] {
+  display: none;
+}
+#metrics {
+  margin-top: 16px;
+  border-top: 1px solid #dce7f6;
+  padding: 12px 0;
+  max-height: 50vh;
+  overflow: auto;
+  color: #193659;
+  font-size: 12px;
+}
+.metrics-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+#metrics h2 {
+  border: 0;
+  font-size: 16px;
+  height: auto;
+  padding: 0;
+  margin: 0;
+}
+#metrics-refresh {
+  border: 1px solid #c9daf5;
+  background: #edf5ff;
+  color: #1755ad;
+  padding: 8px;
+  border-radius: 6px;
+}
+#metrics-status {
+  color: #4b6483;
+  line-height: 1.4;
+  margin: 8px 0;
+}
+#metrics-progress {
+  width: 100%;
+  height: 9px;
+  accent-color: #1961ce;
+}
+#metrics-body > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  border-bottom: 1px solid #eaf0f8;
+  padding: 7px 0;
+}
+#metrics-body b {
+  text-align: right;
+  color: #153d75;
+  font-variant-numeric: tabular-nums;
+}

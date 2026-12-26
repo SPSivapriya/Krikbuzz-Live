@@ -54,10 +54,13 @@ export async function all(sql, ...args) {
 export async function get(sql, ...args) {
   return (await all(sql, ...args))[0];
 }
-export async function tx(fn) {
+export async function tx(fn, readOnly = false) {
+  if (readOnly && scope.getStore()) return fn();
   const c = await pool.connect();
   try {
-    await c.query("BEGIN");
+    await c.query(
+      readOnly ? "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY" : "BEGIN",
+    );
     const result = await scope.run(c, fn);
     await c.query("COMMIT");
     return result;
@@ -87,21 +90,14 @@ export async function migrate() {
       );
       await run("insert into schema_versions values(2)");
     }
+    if (!(await get("select 1 from schema_versions where version=3"))) {
+      await run(
+        readFileSync(new URL("./migrations/003.sql", import.meta.url), "utf8"),
+      );
+      await run("insert into schema_versions values(3)");
+    }
   });
 }
 export async function verify() {
-  const row = await get(
-    `select count(*) n,coalesce(max(seq),0) latest from balls where stream='demo'`,
-  );
-  if (
-    row.n !== row.latest ||
-    (await get(
-      "select stream from balls group by stream having count(*)<>max(seq)",
-    )) ||
-    (await get(
-      `select 1 from innings i left join balls b on b.innings_id=i.id and b.seq=i.last_seq where b.seq is null or (b.data->'score'->>'runs')::int<>i.runs or (b.data->'score'->>'wickets')::int<>i.wickets or (b.data->'score'->>'legal')::int<>i.legal limit 1`,
-    ))
-  )
-    throw Error("Sequence or innings mismatch");
-  return row;
+  return (await import("./archive.js")).verifyStorage();
 }

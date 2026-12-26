@@ -1,3 +1,4 @@
+import { fixtureRows, fixturePage, storageStats } from "./archive.js";
 import { teams } from "./engine.js";
 import { get, all, run } from "./db.js";
 const bind =
@@ -10,7 +11,7 @@ const match = bind(
   "insert into matches(id,first_seq,last_seq,started,status,format,max_overs,stream) values(?,?,?,?,'live',?,?,?) on conflict(id) do update set last_seq=excluded.last_seq",
 );
 const inning = bind(
-  "insert into innings values(?,?,?,?,?,?,?,?,?,?,?) on conflict(id) do update set runs=excluded.runs,wickets=excluded.wickets,legal=excluded.legal,extras=excluded.extras,last_seq=excluded.last_seq,done=excluded.done",
+  "insert into innings(id,match_id,team,runs,wickets,legal,extras,first_seq,last_seq,done,ordinal,declared) values(?,?,?,?,?,?,?,?,?,?,?,?) on conflict(id) do update set runs=excluded.runs,wickets=excluded.wickets,legal=excluded.legal,extras=excluded.extras,last_seq=excluded.last_seq,done=excluded.done,declared=excluded.declared",
 );
 const finish = bind(
   "update matches set status='completed',completed=?,winner=?,margin=?,result=? where id=?",
@@ -48,6 +49,7 @@ export async function record(b) {
     b.seq,
     +s.done,
     s.ordinal ?? ((i - 1) % 2) + 1,
+    !!s.declared,
   );
   if (s.legal <= 1)
     await run(
@@ -97,25 +99,22 @@ export function historyRoutes(app) {
       id,
     );
     if (!m) return null;
+    const deliveries = await fixtureRows(id);
+    const grouped = new Map();
+    for (const row of deliveries) {
+      if (!grouped.has(row.innings_id)) grouped.set(row.innings_id, []);
+      grouped.get(row.innings_id).push(row);
+    }
     m.innings = await Promise.all(
       (await innings(id)).map(async (i) => {
-        let score = JSON.parse(
-          json(
-            await get(
-              "select data from balls where stream=? and seq=?",
-              m.stream,
-              i.last_seq,
-            ),
-          ),
-        ).score;
+        const rows = grouped.get(i.id) || [];
+        const score = rows.at(-1)?.data.score;
+        if (!score) throw Error("Missing innings data");
         let bowl = {},
           fall = [],
           total = 0;
-        for (let row of await all(
-          "select data from balls where innings_id=? order by seq",
-          i.id,
-        )) {
-          let b = JSON.parse(json(row)),
+        for (let row of rows) {
+          let b = row.data,
             p = (bowl[b.bowler] ??= { name: b.bowler, legal: 0, r: 0, w: 0 });
           p.legal += +b.legal;
           p.r += b.runs;
@@ -186,9 +185,9 @@ export function historyRoutes(app) {
     );
     if (matches.length) {
       let rows = await all(
-        "select i.*,coalesce((b.data->'score'->>'declared')::boolean,false) declared from innings i join balls b on b.innings_id=i.id and b.seq=i.last_seq where i.match_id in (" +
+        "select i.*,coalesce((b.data->'score'->>'declared')::boolean,i.declared) declared from innings i left join balls b on b.innings_id=i.id and b.seq=i.last_seq where i.match_id in (" +
           matches.map(() => "?").join() +
-          ") order by id",
+          ") order by i.id",
         ...matches.map((m) => m.id),
       );
       for (let m of matches)
@@ -239,45 +238,14 @@ export function historyRoutes(app) {
       ))
     )
       return res.status(404).json({ error: "Match unavailable" });
-    let rows = await all(
-      "select data from balls where " +
-        (i ? "innings_id" : "match_id") +
-        "=? and seq<? order by seq desc limit ?",
-      i || id,
-      before,
-      limit + 1,
-    );
-    let balls = rows.slice(0, limit).map((row) => JSON.parse(json(row)));
+    let rows = await fixturePage(id, i, before, limit + 1);
+    let balls = rows.slice(0, limit).map((row) => row.data);
     res.json({ balls, next: rows.length > limit ? balls.at(-1).seq : null });
   });
   app.get("/api/admin/database/stats", async (r, res) => {
     if (r.user?.role !== "admin")
       return res.status(r.user ? 403 : 401).json({ error: "Admin only" });
-    let counts = {};
-    for (let table of ["matches", "innings", "balls", "users", "picks", "chat"])
-      counts[table] = (await get("select count(*) n from " + table)).n;
-    const avg = Math.round(
-      (
-        await get(
-          "select avg(pg_column_size(data)) n from (select data from balls order by seq desc limit 200) b",
-        )
-      ).n || 0,
-    );
-    res.json({
-      ...counts,
-      completed: (
-        await get("select count(*) n from matches where status='completed'")
-      ).n,
-      active:
-        (await get("select id from matches where status='live'"))?.id ?? null,
-      bytes: (await get("select pg_database_size(current_database()) n")).n,
-      averageBytes: avg,
-      dailyPayload: avg * 129600,
-      archiveDryRun: await get(
-        "select count(*) n,sum(last_seq-first_seq+1) deliveries from matches where status='completed' and completed<?",
-        Date.now() - 90 * 86400000,
-      ),
-    });
+    res.json(await storageStats());
   });
   return async (q, stream) => {
     let ref = q.match(/match\s*#?\s*M?(\d+)/i);

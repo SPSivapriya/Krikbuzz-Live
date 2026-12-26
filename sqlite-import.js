@@ -90,6 +90,7 @@ export async function transfer(source) {
       for (const name of [
         ...Object.keys(columns),
         "balls",
+        "match_archives",
         "matches",
         "innings",
         "imports",
