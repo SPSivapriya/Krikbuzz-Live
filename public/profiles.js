@@ -18,6 +18,7 @@ function add(parent, tag, text, cls) {
 function tile(parent, t, p) {
   const a = add(parent, "a", null, "tile");
   a.href = link(t, p?.name);
+  a.classList.add(p ? "player-tile" : "team-tile");
   if (!p) {
     const flag = add(a, "img");
     flag.src = clubs[t][1] + ".svg";
@@ -39,7 +40,7 @@ function tile(parent, t, p) {
     "small",
     p
       ? t + " · " + p.role + (p.captain ? " · C" : p.viceCaptain ? " · VC" : "")
-      : "View playing XI",
+      : clubs[t][0] + " · " + rosters[t].length + " players",
   );
   add(a, "span", "›");
 }
@@ -51,12 +52,13 @@ function directory() {
   const grid = add($("directory"), "div", null, "tiles");
   input.oninput = () => {
     grid.replaceChildren();
-    const q = input.value.trim().toLowerCase();
+    const q = input.value.trim().toLowerCase().replaceAll(".", "");
     for (const t of teams) {
       if ((t + " " + clubs[t][0]).toLowerCase().includes(q)) tile(grid, t);
       if (q)
         for (const p of rosters[t])
-          if (p.name.toLowerCase().includes(q)) tile(grid, t, p);
+          if (p.name.toLowerCase().replaceAll(".", "").includes(q))
+            tile(grid, t, p);
     }
     if (!grid.childElementCount)
       add(grid, "p", "No matches. Try a surname or team code.");

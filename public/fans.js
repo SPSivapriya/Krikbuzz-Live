@@ -1,3 +1,4 @@
+import { cheer } from "./matchday.js";
 const $ = (id) => document.getElementById(id);
 const sum = (rows) => rows.reduce((n, r) => n + r.n, 0);
 function add(parent, tag, text) {
@@ -16,12 +17,19 @@ export function fanZone({ api, signed, toast, user, markFavourite }) {
     page = 1,
     request = 0,
     loaded = false;
-  function receive(m) {
+  function receive(m, live = true) {
     if (!score || m.match !== score.matchId) return;
     loaded = true;
     if (sum(m.votes) >= sum(votes)) votes = m.votes;
     vote = m.votes.find((r) => r.mine)?.team || vote;
     if (m.ball === score.seq) {
+      if (live && sum(m.reacts) > sum(reacts)) {
+        for (const row of m.reacts) {
+          const change =
+            row.n - (reacts.find((v) => v.emoji === row.emoji)?.n || 0);
+          if (change > 0) cheer(row.emoji, change);
+        }
+      }
       if (sum(m.reacts) >= sum(reacts)) reacts = m.reacts;
       reaction = m.reacts.find((r) => r.mine)?.emoji || reaction;
     }
@@ -47,7 +55,7 @@ export function fanZone({ api, signed, toast, user, markFavourite }) {
     const url = path;
     try {
       const m = await api(url + "/crowd");
-      if (url === path) receive(m);
+      if (url === path) receive(m, false);
     } catch {
       if (path === url && !loaded)
         $("votecount").textContent = "Poll unavailable. Reconnect to retry.";

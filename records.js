@@ -140,7 +140,7 @@ export function historyRoutes(app) {
     return m;
   }
   app.get(root, async (r, res) => {
-    let { page = 1, limit = 10, date, team, result } = r.query;
+    let { page = 1, limit = 10, date, team, result, format } = r.query;
     page = Number(page);
     limit = Number(limit);
     if (
@@ -148,6 +148,7 @@ export function historyRoutes(app) {
       page > 1e7 ||
       !valid(limit) ||
       limit > 50 ||
+      (format && !["T20", "ODI", "Test", "T5"].includes(format)) ||
       (team && !teams.includes(team)) ||
       (result && ![...teams, "Tie", "Draw"].includes(result)) ||
       (date &&
@@ -158,6 +159,10 @@ export function historyRoutes(app) {
       return res.status(400).json({ error: "Invalid filter" });
     let where = "status='completed'",
       p = [];
+    if (format) {
+      where += " and format=?";
+      p.push(format);
+    }
     if (team) {
       where +=
         " and exists(select 1 from innings where match_id=matches.id and team=?)";

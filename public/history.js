@@ -78,7 +78,11 @@ async function list() {
   view.innerHTML =
     '<section class="banner"><h1>Match history</h1><p>' +
     d.total +
-    ' completed matches · Simulated series</p><a href="/profiles.html">Teams &amp; players →</a></section><div id="filters"><select aria-label="Filter by result" id="winner"><option value="">All results</option>' +
+    ' completed matches · Simulated series</p><a href="/profiles.html">Teams &amp; players →</a></section><div id="filters"><select id="format" aria-label="Match format"><option value="">All formats</option><option>T20</option><option>ODI</option><option>Test</option><option>T5</option></select><select id="team" aria-label="Team"><option value="">All teams</option>' +
+    Object.keys(clubs)
+      .map((t) => "<option>" + esc(t) + "</option>")
+      .join("") +
+    '</select><select aria-label="Filter by result" id="winner"><option value="">All results</option>' +
     Object.keys(clubs)
       .map((t) => '<option value="' + t + '">' + t + " wins</option>")
       .join("") +
@@ -98,6 +102,8 @@ async function list() {
     "</div>";
   for (let [id, key] of [
     ["winner", "result"],
+    ["format", "format"],
+    ["team", "team"],
     ["date", "date"],
   ]) {
     let el = document.getElementById(id);

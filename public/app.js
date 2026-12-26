@@ -1,3 +1,4 @@
+import { authSetup, authMode, flash } from "./matchday.js";
 import { connectionMessage, announceDelivery, initPolish } from "./polish.js";
 import { fanZone } from "./fans.js";
 import {
@@ -45,6 +46,7 @@ function updateCard(id, s, x) {
   if (!feeds.includes(id) || !s?.seq || s.seq < (cards.get(id)?.seq || 0))
     return;
   cards.set(id, s);
+  window.dispatchEvent(new CustomEvent("kb:score", { detail: { id, s, x } }));
   const side = s.sides || ["India", "Australia"],
     other = side.find((n) => n !== s.team);
   const test = s.format === "Test",
@@ -213,6 +215,7 @@ function ground() {
     for (let j = 0; j < 3; j++) rect(x + j * 2, 263, 1, 14, "#fff");
 }
 ground();
+authSetup();
 globalThis.lucide?.createIcons();
 let watchdog,
   saveAt = 0;
@@ -505,6 +508,7 @@ document.querySelectorAll(".tabs button").forEach((btn) => {
       b.setAttribute("aria-pressed", String(b === btn));
     });
     mode = btn.dataset.mode;
+    flash($("feed"));
     $("feed").replaceChildren();
     showFeed();
   };
@@ -566,6 +570,7 @@ function predict() {
             );
             if (version !== epoch) return;
             predict();
+            flash($("prediction"));
             toast("Prediction submitted");
           } catch (e) {
             toast(e.message);
@@ -573,6 +578,8 @@ function predict() {
         }),
     );
 }
+let ranks = new Map(),
+  lastMessage;
 function panels() {
   $("ranking").innerHTML =
     data.rows
@@ -588,11 +595,28 @@ function panels() {
       )
       .join("") ||
     '<div class="empty"><i data-lucide="medal"></i>Make a prediction to join the table.</div>';
+  const nextRanks = new Map();
+  data.rows.forEach((r, i) => {
+    if (ranks.has(r.id) && ranks.get(r.id) !== i)
+      flash($("ranking").children[i]);
+    nextRanks.set(r.id, i);
+  });
+  ranks = nextRanks;
+  const keep =
+    $("messages").scrollHeight -
+      $("messages").scrollTop -
+      $("messages").clientHeight <
+    32;
   $("messages").innerHTML =
     data.messages
       .map((m) => "<p><b>" + esc(m.name) + "</b> " + esc(m.text) + "</p>")
       .join("") || '<div class="empty">Start the conversation.</div>';
-  $("messages").scrollTop = $("messages").scrollHeight;
+  if (keep || lastMessage == null)
+    $("messages").scrollTop = $("messages").scrollHeight;
+  const id = data.messages.at(-1)?.id;
+  if (lastMessage != null && id !== lastMessage)
+    flash($("messages").lastElementChild);
+  lastMessage = id;
   if (data.summary) {
     $("summary").hidden = false;
     $("summary").innerHTML =
@@ -730,6 +754,8 @@ async function start() {
         if (balls.length > 80) balls.shift();
         if (!connected && m.seq < targetSeq) return;
         render();
+        if (connected && Date.now() - m.time < 2000)
+          flash($("score").querySelector("strong"));
         save();
         if (connected && !document.hidden && Date.now() - m.time < 2000) {
           animateDelivery(m, selected);
@@ -912,6 +938,7 @@ function authView() {
   $("title").textContent = u ? u.name : signup ? "Create account" : "Sign in";
   $("error").textContent = "";
   $("auth").hidden = $("switcher").hidden = !!u;
+  authMode(signup, !!u);
   $("auth").elements.name.hidden = !signup;
   $("auth").elements.name.required = signup;
   $("submit").textContent = signup ? "Create account" : "Sign in";
@@ -936,6 +963,8 @@ $("switcher").onclick = () => {
 $("auth").onsubmit = async (e) => {
   e.preventDefault();
   try {
+    $("submit").disabled = $("switcher").disabled = true;
+    $("submit").textContent = signup ? "Creating account…" : "Signing in…";
     let j = await api(
       "/api/auth/" + (signup ? "signup" : "login"),
       Object.fromEntries(new FormData(e.target)),
@@ -944,6 +973,8 @@ $("auth").onsubmit = async (e) => {
     location.reload();
   } catch (e) {
     $("error").textContent = e.message;
+    $("submit").disabled = $("switcher").disabled = false;
+    $("submit").textContent = signup ? "Create account" : "Sign in";
   }
 };
 $("logout").onclick = async () => {
