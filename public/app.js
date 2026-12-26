@@ -565,14 +565,19 @@ async function start() {
     }
     render();
     panels();
-    socket = new WebSocket(
-      (location.protocol === "https:" ? "wss://" : "ws://") +
-        location.host +
-        "/ws?cards=1&matchId=" +
-        selected +
-        "&since=" +
-        (previous || latest()?.seq || 0),
-    );
+    const wsBase =
+  location.hostname === "localhost" ||
+  location.hostname === "127.0.0.1"
+    ? "ws://" + location.host
+    : "wss://krikbuzz-live-backend-z5uj.onrender.com";
+
+socket = new WebSocket(
+  wsBase +
+    "/ws?cards=1&matchId=" +
+    selected +
+    "&since=" +
+    (previous || latest()?.seq || 0),
+);
     socket.onopen = () => {
       connected = true;
       $("cards").classList.remove("waiting");

@@ -1,4 +1,4 @@
-const cache = "krik-phase6-1";
+const cache = "krik-vercel-v1";
 self.oninstall = (e) =>
   e.waitUntil(
     caches

@@ -1,0 +1,39 @@
+{
+  "framework": null,
+  "buildCommand": "",
+  "installCommand": "",
+  "outputDirectory": "public",
+  "rewrites": [
+    {
+      "source": "/api/:path*",
+      "destination": "https://krikbuzz-live-backend-z5uj.onrender.com/api/:path*"
+    },
+    {
+      "source": "/icons.js",
+      "destination": "https://krikbuzz-live-backend-z5uj.onrender.com/icons.js"
+    },
+    {
+      "source": "/:font.woff2",
+      "destination": "https://krikbuzz-live-backend-z5uj.onrender.com/:font.woff2"
+    },
+    {
+      "source": "/:flag(in|au|gb-eng|za|nz|pk|lk|bd|af).svg",
+      "destination": "https://krikbuzz-live-backend-z5uj.onrender.com/:flag.svg"
+    }
+  ],
+  "headers": [
+    {
+      "source": "/api/:path*",
+      "headers": [
+        {
+          "key": "x-vercel-enable-rewrite-caching",
+          "value": "0"
+        },
+        {
+          "key": "Cache-Control",
+          "value": "no-store"
+        }
+      ]
+    }
+  ]
+}
