@@ -64,7 +64,7 @@ flowchart TD
 
 The match engine generates a delivery, updates its scoreboard and saves it to PostgreSQL. After the database transaction commits, the backend broadcasts the delivery. AI enrichment runs separately so model latency does not delay the score.
 
-See [architecture.md](architecture.md) for the data model, API contract, security controls, and scaling strategy.
+See [architecture.md](ARCHITECTURE.md) for the data model, API contract, security controls, and scaling strategy.
 
 ## Local development
 
