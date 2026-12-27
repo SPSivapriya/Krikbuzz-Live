@@ -69,10 +69,12 @@ const games = new Map(),
   cards = new Map();
 let page = 1,
   hasMore = true,
-  busy = false;
-async function fetchJson(path) {
-  const r = await fetch("/api/history/matches" + path);
-  if (!r.ok) throw Error("History unavailable");
+  generation = 0,
+  active;
+async function fetchJson(path, signal) {
+  const r = await fetch("/api/history/" + path, { signal });
+  if (!r.ok)
+    throw Object.assign(Error("History unavailable"), { status: r.status });
   return r.json();
 }
 function filtered() {
@@ -158,39 +160,72 @@ function render() {
       "* Not out · Bowling figures show wickets/runs. Average uses dismissals. A dash means insufficient data.",
     );
 }
-async function load() {
-  if (busy) return;
-  busy = true;
-  const controls = [$("more"), $("against"), $("format")];
-  controls.forEach((el) => (el.disabled = true));
+async function load(reset = false) {
+  const version = ++generation;
+  active?.abort();
+  active = new AbortController();
+  const signal = AbortSignal.any([active.signal, AbortSignal.timeout(25000)]);
+  if (reset) {
+    page = 1;
+    hasMore = true;
+    games.clear();
+    cards.clear();
+    $("recent").replaceChildren();
+    $("summary").replaceChildren();
+  }
+  $("more").disabled = true;
   $("status").textContent = "Loading completed matches…";
+  const query = new URLSearchParams({ page, limit: name ? 5 : 50 });
+  if ($("format").value) query.set("format", $("format").value);
+  if ($("against").value) query.set("opponent", $("against").value);
   try {
-    if (hasMore && (!name || !filtered().some((m) => !cards.has(m.id)))) {
-      const data = await fetchJson(
-        "?" + new URLSearchParams({ team, page, limit: 50 }),
-      );
-      for (const m of data.matches) games.set(m.id, m);
-      hasMore = data.hasMore;
-      page++;
-    }
+    let data;
     if (name) {
-      for (const m of filtered()
-        .filter((m) => !cards.has(m.id))
-        .slice(0, 5)) {
-        const d = await fetchJson("/" + m.id);
-        cards.set(m.id, performance(d, team, name));
+      try {
+        data = await fetchJson(
+          "players/" +
+            encodeURIComponent(team) +
+            "/" +
+            encodeURIComponent(name) +
+            "/stats?" +
+            query,
+          signal,
+        );
+      } catch (error) {
+        if (![404, 401].includes(error.status)) throw error;
       }
     }
+    if (!data) {
+      query.set("team", team);
+      data = await fetchJson("matches?" + query, signal);
+      if (name)
+        data.cards = await Promise.all(
+          data.matches
+            .slice(0, 5)
+            .map(async (m) =>
+              performance(
+                await fetchJson("matches/" + m.id, signal),
+                team,
+                name,
+              ),
+            ),
+        );
+    }
+    if (version !== generation) return;
+    for (const m of data.matches) games.set(m.id, m);
+    for (const card of data.cards || []) cards.set(card.id, card);
+    hasMore = data.hasMore;
+    page++;
     render();
-  } catch {
+  } catch (error) {
+    if (version !== generation) return;
     render();
     $("status").textContent =
       "Could not finish loading history. Results may be incomplete.";
     $("more").hidden = false;
     $("more").textContent = "Retry";
   } finally {
-    busy = false;
-    controls.forEach((el) => (el.disabled = false));
+    if (version === generation) $("more").disabled = false;
   }
 }
 function profile() {
@@ -204,12 +239,8 @@ function profile() {
     : "Team record · Playing XI";
   $("panel").hidden = false;
   for (const t of teams) if (t !== team) $("against").add(new Option(t, t));
-  for (const el of [$("format"), $("against")])
-    el.onchange = () => {
-      render();
-      if (name && filtered().some((m) => !cards.has(m.id))) load();
-    };
-  $("more").onclick = load;
+  for (const el of [$("format"), $("against")]) el.onchange = () => load(true);
+  $("more").onclick = () => load();
   if (!name) {
     add($("squad"), "h2", "Playing XI");
     const grid = add($("squad"), "div", null, "tiles");

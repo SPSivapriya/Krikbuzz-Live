@@ -6,7 +6,7 @@ Use the three-match PostgreSQL Phase 6 backend, Node 24, and your existing insta
 
 Run in the VS Code terminal
 
-    node apply-phase7.mjs
+    Historical installer retired. The runtime imports phase7/ai.mjs directly.
     node phase7-test.mjs
     npm start
 

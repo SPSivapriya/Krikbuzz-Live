@@ -1,0 +1,12 @@
+node_modules/
+backups/
+.local-pg/
+.vercel/
+.env*
+.neon
+public/*.woff2
+public/*.png
+public/icons.js
+public/*.svg
+package-lock.json
+docs/phases/

@@ -1,0 +1,192 @@
+KRIKBUZZ LIVE    |    Audit remediation    |    27 December 2026
+
+Baseline: source files selected directly from the supplied krikbuzz-latest.zip.
+The original archive contains private environment and data files. They were excluded.
+Local branch fix/audit-remediation in an isolated repository. The commit identifiers
+below are local only. No push, pull request, live deployment or production DB operation.
+The original Git history and the audit's upstream revision were not independently verified.
+
+Scope by task
+ 1–4   41bfaca   Vercel security headers, signup checks before DB and scrypt,
+                 bounded HTTP replay and five-character HTML escaping.
+ 5–9   7b5b6dd   Local static build, shared WebSocket origin, branded 404 and JSON
+                 API misses, profile endpoint with filter cancellation and fallback,
+                 widget spacing, mobile collapse and connection suspension.
+10–11  1713ad7   Configurable simulator, scheduled limits cleanup, desktop navigation,
+                 sign-in before chat validation and aligned score updates.
+12–13  9022920   Shared phase7/ai.mjs, Docker runtime imports, archived phase notes,
+                 dependency cleanup, formatter scripts and CI.
+ 8,10  ce22279   Archive stats regression, throttle cleanup test and watchdog for
+                 slower secondary streams.
+13–14  9c36eaf   Safe cleanup for overlay installs, setup guide and rewritten README.
+
+Decisions
+ - Keep schema 4, JSONB snapshots and archive checksum layout unchanged. Advanced
+   compression changes were optional and deferred to preserve existing replay.
+ - HTTP delivery pages have at most 500 balls. Continue from next while hasMore.
+   WebSocket replay is independent and continues until caught up.
+ - Demo stays on a 2-second timer by default. Higher settings cap demo at 3 seconds.
+ - Player stats use up to five matches per page. The totals shown reflect the pages
+   loaded. Fallback supports an older backend with bounded parallel scorecards.
+ - No empty image src attributes found on the uploaded match page. Explicit desktop
+   navigation rules were added. The original production visibility issue was not reproduced.
+ - Keep the test paths stable. No license added, as requested. Legacy installer
+   and old notes require the one-time housekeeping step in START-HERE.txt.
+ - CI logs below come from a local Node 24, PostgreSQL 17 and Redis 7 environment.
+   The AI tests use simulated responses. No production Gemini requests.
+   SyntaxError and PayloadTooLargeError are expected in malformed-input tests.
+   Do not treat local timings as public Internet guarantees.
+
+Owner security and deployment checklist
+ [ ] You reported resetting the Neon password. Confirm every exposed or reused role
+     credential on both branches has been rotated. Rotate any other active secrets
+     exposed outside your trusted environment. Update private local settings and
+     Render DATABASE_URL and DATABASE_URL_UNPOOLED if used. Never publish example values
+     containing live credentials. Do not share the original ZIP publicly.
+ [ ] Check Neon logs for unexpected connections or changes since 24 December 2026.
+ [ ] Enable GitHub secret scanning and push protection. History remediation of the
+     reported exposure in ebf76e9 needs separate approval and coordination. Prepare
+     a private backup, use git filter-repo or BFG to remove the exposed material
+     from affected refs, coordinate rewritten refs with collaborators and re-clone.
+     Rewriting history cannot invalidate copied credentials. No history was changed.
+ [ ] Verify Render ALLOWED_ORIGINS includes https://krikbuzz-live-nine-xi.vercel.app.
+     Verify TRUST_PROXY_HOPS against your proxy path, set CONTACT to a valid mailto URI,
+     and decide whether to set ARCHIVE_AFTER_DAYS after a dry run.
+ [ ] Optionally review and remove test chat through an authorized database workflow.
+     Add GitHub description and topics such as cricket, live-scores, websockets,
+     postgresql, pwa and nodejs.
+ [ ] After deployment, verify Vercel security headers and assets on all three pages,
+     PWA installation, live streams, capped replay, 404, profiles, chat and widget layout.
+     Run the read-only command in README.md against the live backend after rollout.
+     Hosted verification, Docker image build and the real AI provider are untested.
+
+Local CI output
++ npm ci
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+added 108 packages in 4s
++ npm run build:static
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> build:static
+> node scripts/copy-vendor.mjs
+
+Copied 12 static assets.
++ npm run format:check
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> format:check
+> prettier --check .
+
+Checking formatting...
+All matched files use Prettier code style!
++ npm test
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> test
+> node --env-file-if-exists=.env test-runner.js test.js && node --env-file-if-exists=.env test-runner.js history-test.js
+
+.env not found. Continuing without it.
+Analytics tests passed: extras, legal balls, maidens, wickets, partnerships, formats, milestones, estimate.
+PASS century/win celebration and 2,700-ball Test analytics.
+PASS legacy handoff, T20, ODI, free hit, declaration, follow-on, innings win, draw, chase, tie and rotation
+PASS 12 simulated fixtures with continuous replay numbers
+PASS full fixture analytics, >80 deliveries, innings totals, match isolation
+PASS stream isolation, squads, parallel predictions, Q&A, replay during live update
+PASS scoring, auth, roles, restart, picks, leaderboard, chat, Q&A, replay, demo loops
+50 clients × 270 deliveries: max 13 ms, p95 4 ms
+.env not found. Continuing without it.
+Private snapshot: backups/pre-postgres-67bc5c13-73b7-4bfe-a1cd-491c528164e5.sqlite
+Private snapshot: backups/pre-postgres-b1cdcb7e-a8d1-4e62-b4c4-c8c2cde8aca5.sqlite
+Checked users 1
+Checked sessions 1
+Checked chat 1
+Checked limits 1
+Checked summaries 1
+Checked subs 1
+Checked config 1
+Checked picks 1
+Checked balls 1100
+Private snapshot: backups/pre-postgres-043c326c-037d-4e8f-89c7-59006fb4c7b3.sqlite
+PASS rollback, 1100 mixed deliveries, hash, retry and identity
++ node phase7-test.mjs
+PASS grouped commentary, invalid output, local answers, disguised abuse, moderation cache, quota limits, cooldown and restart
++ node test-runner.js phase7-postgres-test.mjs
+PASS PostgreSQL persistence, six commentary events, shared caps under concurrency
++ npm run test:phase8
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> test:phase8
+> node --env-file-if-exists=.env test-runner.js phase8-test.mjs
+
+.env not found. Continuing without it.
+PASS archive dry run, checksum, hot/cold replay, historical scorecard and analytics, restore
+Compression: 172859 => 7757 bytes (raw JSON vs gzip)
+PASS 50 clients 12 balls 600 deliveries p95 18ms max 19ms across two Redis instances
+PASS 100 clients 12 balls 1200 deliveries p95 22ms max 26ms across two Redis instances
+PASS 500 clients 12 balls 6000 deliveries p95 39ms max 43ms across two Redis instances
+PASS two-instance chat and recovery of a committed but unpublished ball
+PASS permissions, monitoring, reconnect while live
++ npm run test:phase9
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> test:phase9
+> node --env-file-if-exists=.env test-runner.js phase9-test.mjs
+
+.env not found. Continuing without it.
+Krikbuzz Live http://localhost:5198
+SyntaxError
+PayloadTooLargeError
+PASS origin checks, headers, validation, cleanup, permissions, expiry, throttling, monitoring, WebSocket replay and frame limits
+Server stopped safely
++ npm run test:phase10
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> test:phase10
+> node --env-file-if-exists=.env test-runner.js phase10-test.mjs
+
+.env not found. Continuing without it.
+PASS PostgreSQL boundaries, economy, completed overs, team scores, unsupported questions and stream isolation
++ node phase11-test.mjs
+PASS live insight calculations, legal deliveries, incomplete partnership handling, commentary filters and format-aware chase probability
++ node phase12-test.mjs
+Phase 12 replay tests passed
++ node phase13-test.mjs
+Phase 13 profiles passed
++ node test-runner.js phase14-test.mjs
+PASS Phase 14 fan statistics, isolation, favourites, polls and reactions
++ node phase15-test.mjs
+PASS connection status, cached public screens, API and authorization exclusion, offline fallback
+CI checks complete
+
+Browser and 50-client independent live simulator checks
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> db:migrate
+> node --env-file-if-exists=.env database-cli.js migrate
+
+.env not found. Continuing without it.
+PostgreSQL schema ready
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> db:verify
+> node --env-file-if-exists=.env database-cli.js verify
+
+.env not found. Continuing without it.
+Sequence and innings checked { n: 1489, latest: 1489, archivedFixtures: 0 }
+PASS 1280 800 headers, SW, score sync, nav, theme, chat, profile races, widget clearance, history and 404
+PASS 390 844 headers, SW, score sync, nav, theme, chat, profile races, widget clearance, history and 404
+50 clients, 300 live deliveries. Timestamp delay in ms (requires synchronized clocks) { min: 3, p95: 16, max: 18 }
+PASS ordered HTTP and WebSocket replay through live delivery 1500
+
+Replay cap, cadence and database verification
+PASS invalid TICK_INTERVAL_MS rejected
+PASS capped replay 3 pages 1500 consecutive deliveries
+PASS 5000ms setting slows ODI and Test while demo ticks within 3000ms
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> db:verify
+> node --env-file-if-exists=.env database-cli.js verify
+
+.env not found. Continuing without it.
+Sequence and innings checked { n: 1502, latest: 1502, archivedFixtures: 0 }

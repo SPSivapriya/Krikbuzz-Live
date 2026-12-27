@@ -1,3 +1,4 @@
+import { PROD_WS_BASE } from "./public/config.js";
 import { isIP } from "node:net";
 const hops = Number(process.env.TRUST_PROXY_HOPS || 0);
 if (!Number.isInteger(hops) || hops < 0 || hops > 8)
@@ -73,9 +74,19 @@ export function authLimit(req, res, next) {
       ));
   return wait ? tooMany(res, wait) : next();
 }
+const origin = process.env.WS_CONNECT_ORIGIN || PROD_WS_BASE;
+const parsedWS = new URL(origin);
+if (
+  !["ws:", "wss:"].includes(parsedWS.protocol) ||
+  parsedWS.origin !== origin ||
+  origin.includes("*")
+)
+  throw Error("WS_CONNECT_ORIGIN must be an exact WebSocket origin");
 export const headers = {
   "Content-Security-Policy":
-    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' wss://krikbuzz-live-backend-z5uj.onrender.com ws://localhost:* ws://127.0.0.1:*; img-src 'self' data:; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'",
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' " +
+    origin +
+    " ws://localhost:* ws://127.0.0.1:*; img-src 'self' data:; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'",
   "X-Content-Type-Options": "nosniff",
   "X-Frame-Options": "DENY",
   "Referrer-Policy": "no-referrer",

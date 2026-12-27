@@ -5,3 +5,6 @@
 !migrations/**
 !public/
 !public/**
+
+!phase7/
+!phase7/ai.mjs

@@ -1,0 +1,36 @@
+KRiKBUZZ LIVE    |    PHASE 18–21 UPDATE    |    Use with krikbuzz-latest.zip
+
+This is a patch for the existing project. It is not a standalone app.
+Keep the original project private. Never upload your .env, .neon, database files or backups to GitHub.
+
+1. In VS Code stop npm start with Ctrl+C. Keep a private backup of your current project.
+   If using Git, check git status and create a new branch before merging.
+   git switch -c fix/audit-remediation
+2. Extract this ZIP into a temporary folder. Copy its contents into your project
+   beside package.json. Merge directories and replace matching files only.
+   Include .github, .gitignore and .prettierignore. Keep the existing .env.
+3. From that project folder run these commands, one at a time, using Node 24+.
+
+   node scripts/finish-update.mjs
+   npm ci
+   npm run build:static
+   npm run format:check
+   npm start
+
+   The first command moves unchanged old PHASE notes and the retired installer into
+   ignored backups/pre-audit-notes. It leaves customized copies alone. The archived
+   notes are in docs/phases. No new DB migration is needed on schema version 4.
+   A new database needs npm run db:migrate before the first start.
+4. Close previous Krikbuzz tabs. Open http://localhost:5000 or your configured port.
+   On mobile, tap the small cricket ball to show scores. Switch formats and opponents
+   in a player profile. Check history, sign-in, predictions and live match updates.
+5. Run the tests in README.md only on disposable services. To revert, restore the
+   private backup of your code and run npm ci and npm run build:static again.
+
+BEFORE DEPLOYING
+Review git status, including tracked removals of retired files. Stage only intended
+source files and check git diff --cached --stat. Never stage .env or database backups.
+Do not force push. When ready, publish the branch and review the changes before merging.
+Render needs the backend and phase7/ai.mjs. Vercel needs vercel.json, package files,
+scripts/copy-vendor.mjs and the updated public folder. Check both deployment logs.
+See docs/AUDIT-REPORT.txt for the owner checklist and local verification details.

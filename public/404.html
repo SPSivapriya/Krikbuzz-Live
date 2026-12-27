@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>404 • Krikbuzz Live</title>
+    <link rel="icon" href="/ball.svg" />
+    <link rel="stylesheet" href="/style.css" />
+    <link rel="stylesheet" href="/experience.css" />
+    <script src="/theme.js"></script>
+    <style>
+      body {
+        display: grid;
+        place-items: center;
+        min-height: 100dvh;
+        padding: 22px;
+        color: var(--ink);
+      }
+      main {
+        width: min(100%, 580px);
+        text-align: center;
+        background: var(--surface);
+        border-radius: 26px;
+        border: 1px solid var(--border);
+        overflow: hidden;
+        box-shadow: 0 20px 65px #032f7418;
+        padding-bottom: 36px;
+      }
+      .pitch {
+        background: radial-gradient(ellipse at bottom, #117ff8, #072477);
+        color: white;
+        padding: 27px 0 38px;
+        font:
+          700 110px Sport,
+          sans-serif;
+      }
+      .pitch img {
+        width: 77px;
+        vertical-align: baseline;
+        animation: delivery 2s ease-in-out infinite;
+      }
+      @keyframes delivery {
+        50% {
+          transform: translateY(-12px) rotate(180deg);
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .pitch img {
+          animation: none;
+        }
+      }
+      h1 {
+        margin: 30px 0 10px;
+        font-size: 28px;
+      }
+      p {
+        margin: 0 20px 24px;
+        color: var(--soft-ink);
+      }
+      .links {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 8px;
+        padding: 0 12px;
+      }
+      .links a {
+        border-radius: 12px;
+        background: var(--surface-soft);
+        padding: 13px;
+        color: var(--accent);
+      }
+      .links a:first-child {
+        color: white;
+        background: #105bdf;
+      }
+      #theme-toggle {
+        background: #1247aa;
+        margin: 12px;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <div class="pitch" aria-label="404">
+        <div style="font: italic 800 19px Inter; margin-bottom: 16px">
+          krikbuzz LIVE
+        </div>
+        4<img alt="0" src="/ball.svg" />4
+      </div>
+      <h1>That’s a wide!</h1>
+      <p>
+        This page is outside the boundary. Pick a destination to get back to the
+        match.
+      </p>
+      <div class="links">
+        <a href="/">Live matches</a><a href="/history.html">Match history</a
+        ><a href="/profiles.html">Explore teams</a>
+      </div>
+      <button id="theme-toggle" type="button">Dark</button>
+    </main>
+  </body>
+</html>

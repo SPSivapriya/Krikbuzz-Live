@@ -2,7 +2,8 @@ FROM node:24-bookworm-slim
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
-COPY db.js database-cli.js records.js server.js security.js match-stats.js engine.js archive.js perf.js ./
+COPY phase7/ai.mjs ./phase7/ai.mjs
+COPY fans.js db.js database-cli.js records.js server.js security.js match-stats.js engine.js archive.js perf.js ./
 COPY migrations ./migrations
 COPY public ./public
 USER node

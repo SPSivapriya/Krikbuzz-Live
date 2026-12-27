@@ -44,6 +44,7 @@ try {
     Buffer.from("unused"),
   );
   await run("insert into sessions select 'old',id,1 from users");
+  await run("insert into limits select id,1 from users");
   child = spawn(process.execPath, ["server.js"], {
     env: {
       ...process.env,
@@ -70,6 +71,14 @@ try {
       break;
     await wait(75);
   }
+  await check(404, "missing");
+  for (const name of ["", "a".repeat(33), "x\ny"]) {
+    await check(400, "auth/signup", {
+      email: "invalid@example.org",
+      name,
+      password: "sample-pass",
+    });
+  }
   const health = await check(200, "health");
   assert.deepEqual(await health.json(), { status: "ok" });
   assert.equal(health.headers.get("access-control-allow-origin"), origin);
@@ -84,6 +93,7 @@ try {
   await check(413, "auth/signup", { name: "a".repeat(9000) });
   await check(400, "matches/demo/balls?since=1&since=2");
   assert.equal((await get("select count(*) n from sessions")).n, 0);
+  assert.equal((await get("select count(*) n from limits")).n, 0);
   const user = {
     email: "fan@example.org",
     password: "test-pass-9",

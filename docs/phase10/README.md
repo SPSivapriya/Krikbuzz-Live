@@ -41,25 +41,25 @@ The public stream ID survives match restarts. A fixture ID identifies one match.
 
 Use JSON bodies and Authorization with Bearer followed by the session token on protected routes. M represents /api/matches/demo. Replace demo with odi-live or test-live for another stream.
 
-| Method and route | Access and purpose |
-|---|---|
-| GET /api/health and /api/ready | Process health and database readiness |
-| POST /api/auth/signup | email, password, name. Returns token and user |
-| POST /api/auth/login | email, password. Returns token and user |
-| POST /api/logout | Signed in. Revokes the token |
-| GET /api/matches and GET M | Stream list and current snapshot |
-| GET M/balls?since=42 | All stored deliveries after 42, in order |
-| GET M/analytics?matchId=1 | Compact fixture data for scorecards and graphs |
-| POST M/predictions | Signed in. Send numeric innings ID, over and bucket 0-5, 6-10 or 11+ |
-| GET M/picks | Signed-in user's recent predictions |
-| GET M/leaderboard | Public standings |
-| GET M/chat and POST M/chat | Public messages and authenticated posting with text |
-| POST M/ask | Signed in. Send question and read answer |
-| POST M/push | Signed in. Browser subscription including endpoint and keys |
-| POST M/simulate | Admin only. Generates one delivery |
-| GET /api/history/matches?page=1&limit=10 | Completed fixtures, optional team, date and result filters |
-| GET /api/history/matches/1/scorecard | Completed match details |
-| GET /api/admin/ai/usage and /api/admin/database/stats | Admin monitoring |
+| Method and route                                      | Access and purpose                                                   |
+| ----------------------------------------------------- | -------------------------------------------------------------------- |
+| GET /api/health and /api/ready                        | Process health and database readiness                                |
+| POST /api/auth/signup                                 | email, password, name. Returns token and user                        |
+| POST /api/auth/login                                  | email, password. Returns token and user                              |
+| POST /api/logout                                      | Signed in. Revokes the token                                         |
+| GET /api/matches and GET M                            | Stream list and current snapshot                                     |
+| GET M/balls?since=42                                  | All stored deliveries after 42, in order                             |
+| GET M/analytics?matchId=1                             | Compact fixture data for scorecards and graphs                       |
+| POST M/predictions                                    | Signed in. Send numeric innings ID, over and bucket 0-5, 6-10 or 11+ |
+| GET M/picks                                           | Signed-in user's recent predictions                                  |
+| GET M/leaderboard                                     | Public standings                                                     |
+| GET M/chat and POST M/chat                            | Public messages and authenticated posting with text                  |
+| POST M/ask                                            | Signed in. Send question and read answer                             |
+| POST M/push                                           | Signed in. Browser subscription including endpoint and keys          |
+| POST M/simulate                                       | Admin only. Generates one delivery                                   |
+| GET /api/history/matches?page=1&limit=10              | Completed fixtures, optional team, date and result filters           |
+| GET /api/history/matches/1/scorecard                  | Completed match details                                              |
+| GET /api/admin/ai/usage and /api/admin/database/stats | Admin monitoring                                                     |
 
 Predictions lock when an over starts. One pick per fan per innings and over. Correct earns 10, adjacent earns 3 and otherwise 0. Expect HTTP 401 for expired sessions, 403 for denied access, 409 for duplicate or locked picks, 422 for rejected chat and 429 for throttling.
 

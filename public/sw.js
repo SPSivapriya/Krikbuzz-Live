@@ -1,4 +1,4 @@
-const cache = "krik-phase17-v1";
+const cache = "krik-intro22-v2";
 self.oninstall = (e) =>
   e.waitUntil(
     caches
@@ -6,7 +6,11 @@ self.oninstall = (e) =>
       .then((c) =>
         c.addAll([
           "/",
+          "/intro.css",
+          "/intro.js",
           "/app.js",
+          "/config.js",
+          "/404.html",
           "/mini-scores.js",
           "/mini-scores.css",
           "/matchday.js",

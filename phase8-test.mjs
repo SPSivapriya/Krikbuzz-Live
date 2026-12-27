@@ -116,6 +116,16 @@ try {
   const page = await req("history/matches/1/balls?limit=15");
   const analytics = await req("matches/demo/analytics?matchId=1");
   const orig = await fixtureRows(1);
+  const first = before.innings[0];
+  const profilePath =
+    "history/players/" +
+    encodeURIComponent(first.team) +
+    "/" +
+    encodeURIComponent(first.players[0].name) +
+    "/stats?format=" +
+    before.format;
+  const profileStats = await req(profilePath);
+  assert.ok(profileStats.cards.some((c) => c.id === 1));
   assert.deepEqual(
     (await archiveCandidates(7)).map((x) => x.id),
     [1],
@@ -127,6 +137,7 @@ try {
   assert.deepEqual(await fixtureRows(1), orig);
   assert.deepEqual((await req("matches/demo/balls?since=0")).balls, allBefore);
   assert.deepEqual(await req("history/matches/1"), before);
+  assert.deepEqual(await req(profilePath), profileStats);
   assert.deepEqual(await req("history/matches/1/balls?limit=15"), page);
   assert.deepEqual(await req("matches/demo/analytics?matchId=1"), analytics);
   const replay = await connect(4);

@@ -213,3 +213,58 @@
     display: none;
   }
 }
+
+/* Allow the final interactive row to clear the floating scoreboard. */
+@media (min-width: 781px) {
+  body:has(#kb-mini)::after {
+    content: "";
+    display: block;
+    height: 270px;
+  }
+  html:has(#kb-mini) {
+    scroll-padding-bottom: 270px;
+  }
+  body:has(#kb-mini.mini-small)::after {
+    height: 86px;
+  }
+}
+@media (max-width: 780px) {
+  body:has(#kb-mini)::after {
+    height: calc(155px + env(safe-area-inset-bottom));
+  }
+  #mini-list {
+    min-width: 0;
+    flex: 1;
+    scroll-snap-type: x mandatory;
+    scrollbar-width: thin;
+    scrollbar-color: #67acff transparent;
+  }
+  #mini-list a {
+    flex: 0 0 100%;
+    min-width: 0;
+    scroll-snap-stop: always;
+    padding-inline: 14px;
+  }
+  #mini-list a:not(:last-child)::after {
+    content: "›";
+    color: var(--accent);
+    font-size: 21px;
+  }
+  .mini-sides {
+    min-width: 0;
+    gap: 4px;
+  }
+  .mini-sides > span {
+    flex-wrap: wrap;
+  }
+  .mini-sides img {
+    display: block;
+  }
+  #kb-mini.mini-small {
+    left: auto;
+    width: 48px;
+  }
+}
+body:has(input:focus, textarea:focus, select:focus) #kb-mini {
+  display: none;
+}

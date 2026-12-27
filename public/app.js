@@ -1,3 +1,4 @@
+import { getWsBase } from "./config.js";
 import { authSetup, authMode, flash } from "./matchday.js";
 import { connectionMessage, announceDelivery, initPolish } from "./polish.js";
 import { fanZone } from "./fans.js";
@@ -14,7 +15,9 @@ const $ = (id) => document.getElementById(id),
     String(s)
       .replaceAll("&", "&amp;")
       .replaceAll("<", "&lt;")
-      .replaceAll(">", "&gt;");
+      .replaceAll(">", "&gt;")
+      .replaceAll('"', "&quot;")
+      .replaceAll("'", "&#39;");
 const feeds = ["demo", "odi-live", "test-live"];
 let selected = new URLSearchParams(location.search).get("match");
 if (!feeds.includes(selected)) selected = "demo";
@@ -313,6 +316,7 @@ function render() {
     (test
       ? " · Day " + s.day + " · Session " + s.session
       : " · " + (s.maxOvers || 5) + " overs");
+  $("score").dataset.seq = s.seq;
   $("score").innerHTML =
     team(s.team, s, false) +
     team(
@@ -652,7 +656,8 @@ async function start() {
   const refresh = () =>
     api("/api/matches")
       .then((d) => {
-        if (version === epoch) for (const m of d.matches) updateCard(m.id, m);
+        if (version === epoch)
+          for (const m of d.matches) if (m.id !== selected) updateCard(m.id, m);
       })
       .catch(() => {});
   refresh();
@@ -668,7 +673,7 @@ async function start() {
     if (!connected && data) resetAnalytics();
     data = snapshot;
     fans.reset();
-    updateCard(selected, data.balls.at(-1)?.score);
+
     if (!snapshot.balls.length) throw Error("Waiting for first ball");
     if (!previous || previous > data.balls.at(-1)?.seq) {
       balls = data.balls;
@@ -679,12 +684,10 @@ async function start() {
         if (old) Object.assign(old, b);
       }
     }
+    updateCard(selected, latest());
     render();
     panels();
-    const wsBase =
-      location.hostname === "localhost" || location.hostname === "127.0.0.1"
-        ? (location.protocol === "https:" ? "wss://" : "ws://") + location.host
-        : "wss://krikbuzz-live-backend-z5uj.onrender.com";
+    const wsBase = getWsBase();
 
     socket = new WebSocket(
       wsBase +
@@ -720,7 +723,8 @@ async function start() {
     clearInterval(watchdog);
     watchdog = setInterval(() => {
       if (version !== epoch || socket !== currentSocket) return;
-      if (Date.now() - lastEvent > 15000) currentSocket.close();
+      if (Date.now() - lastEvent > (selected === "demo" ? 15000 : 40000))
+        currentSocket.close();
     }, 3000);
     socket.onclose = () => {
       if (version === epoch) offline();
@@ -739,7 +743,7 @@ async function start() {
       }
       if (m.type === "crowd") return fans.receive(m);
       if (m.type === "ball") lastEvent = Date.now();
-      if (m.type === "card" || m.type === "ball")
+      if (m.type === "card" && m.stream !== selected)
         updateCard(m.stream || selected, m.score, m.x);
       if (m.type === "ball") {
         if (m.seq <= latest()?.seq) return;
@@ -753,6 +757,7 @@ async function start() {
         noteAnalytics(m);
         if (balls.length > 80) balls.shift();
         if (!connected && m.seq < targetSeq) return;
+        updateCard(selected, m.score, m.x);
         render();
         if (connected && Date.now() - m.time < 2000)
           flash($("score").querySelector("strong"));
@@ -990,6 +995,7 @@ for (let id of ["ask", "chat"])
   $(id).onsubmit = async (e) => {
     e.preventDefault();
     if (!signed()) return;
+    if (!e.target.reportValidity()) return;
     let input = e.target.querySelector("input"),
       q = input.value;
     const version = epoch;

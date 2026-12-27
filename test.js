@@ -169,6 +169,22 @@ try {
   assert.equal(replay.chat, "Four!");
   let rows = (await req("balls?since=4")).balls;
   assert.equal(rows.length, 267);
+  for (const bad of ["0", "501", "-1", "1.2", "1&limit=2"])
+    await req("balls?since=0&limit=" + bad, undefined, 400);
+  let cursor = 4;
+  const pages = [];
+  for (let i = 0; i < 10; i++) {
+    const page = await req("balls?since=" + cursor + "&limit=51");
+    assert.ok(page.balls.length <= 51);
+    pages.push(...page.balls.map((b) => b.seq));
+    assert.equal(page.next, pages.at(-1));
+    cursor = page.next;
+    if (!page.hasMore) break;
+  }
+  assert.deepEqual(
+    pages,
+    rows.map((b) => b.seq),
+  );
   let over = rows.find((b) => b.innings === 1 && b.over === 2 && b.complete);
   assert.equal(
     (await req("leaderboard")).leaderboard[0].points,

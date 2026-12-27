@@ -1,3 +1,4 @@
+import { getWsBase } from "./config.js";
 // Share the dashboard's existing feed. Other screens use one connection for all formats.
 const formats = new Map([
   ["demo", "T20"],
@@ -96,7 +97,14 @@ function paint(id, s, x, cached = false) {
 }
 for (const id of formats.keys()) paint(id, read(id), null, true);
 
-let compact = read("closed") === true;
+let compact =
+  read(mobile.matches ? "closedMobile" : "closed") ?? mobile.matches;
+let refreshConnection = () => {};
+mobile.addEventListener("change", () => {
+  compact = read(mobile.matches ? "closedMobile" : "closed") ?? mobile.matches;
+  layout();
+  refreshConnection();
+});
 let point = read("position");
 let drag;
 const dock = document.querySelector(".mobile-dock");
@@ -131,7 +139,8 @@ function layout() {
 }
 toggle.onclick = () => {
   compact = !compact;
-  save("closed", compact);
+  save(mobile.matches ? "closedMobile" : "closed", compact);
+  refreshConnection();
   layout();
 };
 grip.onpointerdown = (e) => {
@@ -206,6 +215,7 @@ if (dashboard) {
   }
   async function connect() {
     stop();
+    if (compact) return;
     if (!navigator.onLine) return failed();
     state("Syncing");
     const job = (controller = new AbortController());
@@ -221,9 +231,7 @@ if (dashboard) {
       const since = matches.find((m) => m.id === "demo")?.seq;
       if (!Number.isSafeInteger(since)) throw Error("No score yet");
       for (const m of matches) paint(m.id, m);
-      const host = ["localhost", "127.0.0.1"].includes(location.hostname)
-        ? (location.protocol === "https:" ? "wss://" : "ws://") + location.host
-        : "wss://krikbuzz-live-backend-z5uj.onrender.com";
+      const host = getWsBase();
       last = Date.now();
       socket = new WebSocket(host + "/ws?cards=1&matchId=demo&since=" + since);
       socket.onopen = () => {
@@ -258,5 +266,6 @@ if (dashboard) {
   window.addEventListener("pageshow", (e) => {
     if (e.persisted) connect();
   });
+  refreshConnection = connect;
   connect();
 }

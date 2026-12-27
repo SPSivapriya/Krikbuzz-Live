@@ -1,4 +1,3 @@
-// Injected into server.js by the installer. No separate runtime dependency.
 export function createMatchAI({
   env,
   get,
@@ -10,6 +9,12 @@ export function createMatchAI({
   digest,
   request = fetch,
 }) {
+  const provider = { failures: 0, lastFailure: null, lastSuccess: null };
+  function failed() {
+    provider.failures++;
+    provider.lastFailure = Date.now();
+    return "";
+  }
   const mode = env.AI_MODE || "eco";
   if (!["off", "eco", "full"].includes(mode))
     throw Error("Use AI_MODE=off, eco or full");
@@ -125,6 +130,7 @@ export function createMatchAI({
         },
       );
       if (!response.ok) {
+        failed();
         const seconds = Number(response.headers?.get("retry-after"));
         await budget(
           kind,
@@ -139,17 +145,19 @@ export function createMatchAI({
           ?.at(-1)
           ?.text?.trim() || "";
       if (value && value.length < 8000) {
+        provider.lastSuccess = Date.now();
         if (cache.size >= 500) cache.delete(cache.keys().next().value);
         cache.set(key, { value, expiry: Date.now() + 300000 });
       }
-      return value;
+      return value || failed();
     })()
-      .catch(() => "")
+      .catch(failed)
       .finally(() => inflight.delete(key));
     inflight.set(key, job);
     return job;
   }
   const queues = new Map();
+  const commentaryJobs = new Set();
   async function processBatch(batch) {
     const input = batch.map((b) => ({
       id: b.seq,
@@ -239,8 +247,12 @@ export function createMatchAI({
   function flush(k) {
     const batch = queues.get(k);
     queues.delete(k);
-    if (batch?.length)
-      processBatch(batch).catch(() => console.warn("Commentary fallback"));
+    if (batch?.length) {
+      const job = processBatch(batch)
+        .catch(() => console.warn("Commentary fallback"))
+        .finally(() => commentaryJobs.delete(job));
+      commentaryJobs.add(job);
+    }
   }
   async function moderate(text) {
     const norm = text
@@ -279,7 +291,7 @@ export function createMatchAI({
     if (result === "BLOCK" || result === "ALLOW") return result;
     return mode === "full" ? "UNAVAILABLE" : "ALLOW";
   }
-  async function answer(q, s) {
+  async function answer(q, s, status = {}) {
     const f = facts(s);
     if (
       s.players?.some((p) => q.toLowerCase().includes(p.name.toLowerCase())) ||
@@ -303,12 +315,14 @@ export function createMatchAI({
         /current score|^score\b|how many overs|what.s the score|what is the score/i,
     };
     let k = Object.keys(intents).find((k) => intents[k].test(q));
-    if (!k)
+    if (!k) {
       k = await call(
         "ask",
         "Identify one supported intent for this current innings question. Return exactly one supplied key, or unknown for unsupported, speculative, player-specific or unrelated questions.",
         { question: q, keys: Object.keys(intents) },
       );
+      if (!k) status.fallback = true;
+    }
     if (!Object.hasOwn(intents, k)) return f.unknown;
     if (k === "required") {
       const left = s.maxOvers * 6 - s.legal;
@@ -350,7 +364,11 @@ export function createMatchAI({
     enqueue,
     moderate,
     answer,
-    usage: () => budget(),
+    usage: async () => ({ ...(await budget()), provider }),
+    drain: async () => {
+      queues.clear();
+      await Promise.allSettled([...commentaryJobs]);
+    },
     summary: (instruction, input) => call("summary", instruction, input),
   };
 }

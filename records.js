@@ -1,3 +1,7 @@
+import {
+  performance as playerPerformance,
+  totals,
+} from "./public/profile-stats.js";
 import { fixtureRows, fixturePage, storageStats } from "./archive.js";
 import { teams } from "./engine.js";
 import { get, all, run } from "./db.js";
@@ -139,8 +143,25 @@ export function historyRoutes(app) {
     );
     return m;
   }
-  app.get(root, async (r, res) => {
+  app.get(root, (r, res) => pageOfMatches(r, res));
+  app.get("/api/history/players/:team/:name/stats", (r, res) =>
+    pageOfMatches(r, res, true),
+  );
+  async function pageOfMatches(r, res, player = false) {
     let { page = 1, limit = 10, date, team, result, format } = r.query;
+    const opponent = r.query.opponent;
+    if (player) {
+      team = r.params.team;
+      limit = r.query.limit ?? 5;
+      if (
+        !teams.includes(team) ||
+        r.params.name.length > 80 ||
+        Number(limit) > 5
+      )
+        return res.status(400).json({ error: "Invalid player or page size" });
+    }
+    if (opponent && (!teams.includes(opponent) || opponent === team))
+      return res.status(400).json({ error: "Invalid opponent" });
     page = Number(page);
     limit = Number(limit);
     if (
@@ -167,6 +188,11 @@ export function historyRoutes(app) {
       where +=
         " and exists(select 1 from innings where match_id=matches.id and team=?)";
       p.push(team);
+    }
+    if (opponent) {
+      where +=
+        " and exists(select 1 from innings where match_id=matches.id and team=?)";
+      p.push(opponent);
     }
     if (result) {
       where +=
@@ -198,15 +224,34 @@ export function historyRoutes(app) {
       for (let m of matches)
         m.innings = rows.filter((i) => i.match_id === m.id);
     }
-    res.json({
+    const response = {
       matches,
       total,
       page,
       limit,
       pages: Math.ceil(total / limit),
       hasMore: page * limit < total,
-    });
-  });
+    };
+    if (player) {
+      const cards = [];
+      // Bound concurrent archive decompression even for long Test fixtures.
+      for (let k = 0; k < matches.length; k += 2) {
+        if (res.destroyed) return;
+        cards.push(
+          ...(await Promise.all(
+            matches
+              .slice(k, k + 2)
+              .map(async (m) =>
+                playerPerformance(await details(m.id), team, r.params.name),
+              ),
+          )),
+        );
+      }
+      response.cards = cards;
+      response.pageTotals = totals(cards);
+    }
+    res.json(response);
+  }
   app.get(
     [root + "/:id", root + "/:id/scorecard", root + "/:id/highlights"],
     async (r, res) => {

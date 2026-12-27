@@ -1,9 +1,11 @@
 # Krikbuzz Live: a live cricket match centre with AI
 
 ## Overview
+
 India watches cricket on its phone. When a match is on, millions of fans open the same screen at the same second: the score must update in under a second for everyone, a fan who loses network must catch up without missing a ball, and the app should feel alive with commentary, predictions and chat. Build **Krikbuzz Live**: a real-time match centre that any fan would keep open through a match.
 
 ## Architecture expected
+
 - **Web client (mobile-first)** with a live scoreboard, ball-by-ball feed, predictions, leaderboard, fan chat and "Ask the match".
 - **API** (auth, matches, predictions, chat, ask) and a **WebSocket hub** that fans out every ball to every connected fan.
 - **A ball simulator** (you build it) that drives an always-live demo match with id `demo`, at least one ball every 3 seconds, looping forever.
@@ -11,25 +13,27 @@ India watches cricket on its phone. When a match is on, millions of fans open th
 - **An LLM** for commentary, Q&A and moderation (Gemini, Groq, OpenRouter, Bedrock...).
 
 ## Tech stack
-| Component | Selected technology |
-| :--- | :--- |
-| Frontend | React + Vite |
-| Styling | Tailwind CSS |
-| Backend | Node.js + Express |
-| Language | JavaScript |
-| Database | PostgreSQL |
-| ORM | Prisma |
-| WebSocket | Native ws |
-| Authentication | JWT + bcrypt |
-| Request validation | Zod |
-| AI provider | Gemini API |
-| Scaling | Redis Pub/Sub |
-| Automated testing | Vitest + Supertest |
-| Browser testing | Playwright |
-| Version control | Git + GitHub |
-| CI/CD | GitHub Actions |
+
+| Component          | Selected technology |
+| :----------------- | :------------------ |
+| Frontend           | React + Vite        |
+| Styling            | Tailwind CSS        |
+| Backend            | Node.js + Express   |
+| Language           | JavaScript          |
+| Database           | PostgreSQL          |
+| ORM                | Prisma              |
+| WebSocket          | Native ws           |
+| Authentication     | JWT + bcrypt        |
+| Request validation | Zod                 |
+| AI provider        | Gemini API          |
+| Scaling            | Redis Pub/Sub       |
+| Automated testing  | Vitest + Supertest  |
+| Browser testing    | Playwright          |
+| Version control    | Git + GitHub        |
+| CI/CD              | GitHub Actions      |
 
 ## Required contract (our tests use it)
+
 - `GET /api/health` → `{ "status": "ok" }`
 - `POST /api/auth/signup` `{email, password, name}` and `POST /api/auth/login` `{email, password}` → `{ "token": "...", "user": {...} }`. Bearer token auth.
 - `GET /api/matches`
@@ -44,6 +48,7 @@ India watches cricket on its phone. When a match is on, millions of fans open th
 ## Core requirements
 
 ### Mandatory
+
 - **M1 Auth and roles:** sign up and log in; roles `fan` and `admin` enforced on the server.
 - **M2 Live feed:** every delivery stored with a sequence number; scoreboard with runs, wickets, overs (legal balls only) and run rate, correct to the ball.
 - **M3 Realtime:** WebSocket fan-out to every fan of a match within 1 second; a reconnecting client sends its last `seq` and gets every missed ball, in order, before live ones.
@@ -55,25 +60,27 @@ India watches cricket on its phone. When a match is on, millions of fans open th
 - **M7 Product quality:** responsive mobile UI, loading, empty and error states, keyboard and screen-reader basics.
 
 ### Good to have
+
 - **G1** Scale the WebSocket hub across 2 instances with Redis pub/sub.
 - **G2** An AI innings summary with 3 highlights when an innings ends.
 
 ### Bonus
+
 - Push notifications for wickets.
 - A PWA that works offline for the scorecard.
 - Voice "Ask the match".
 
 ## Evaluation checklist
 
-| Area | What we look for | Points |
-| :--- | :--- | :---: |
-| Auth and roles | Secure auth, roles on the server | 10 |
-| Live feed and data model | Sequenced balls, replay, correct scorecard | 12 |
-| Realtime | Our test: 50 clients on your live link, every ball to every client within 1 s; reconnect replay | 20 |
-| Predictions and leaderboard | Locking, scoring, no double predictions | 15 |
-| Fan chat | Realtime, rate limit, AI moderation | 10 |
-| AI features | Grounded commentary and answers, guardrails | 18 |
-| Engineering | Contract tests, unit tests, docs, commits, UX | 15 |
-| Bonus | Any bonus feature, working live | +30 |
+| Area                        | What we look for                                                                                | Points |
+| :-------------------------- | :---------------------------------------------------------------------------------------------- | :----: |
+| Auth and roles              | Secure auth, roles on the server                                                                |   10   |
+| Live feed and data model    | Sequenced balls, replay, correct scorecard                                                      |   12   |
+| Realtime                    | Our test: 50 clients on your live link, every ball to every client within 1 s; reconnect replay |   20   |
+| Predictions and leaderboard | Locking, scoring, no double predictions                                                         |   15   |
+| Fan chat                    | Realtime, rate limit, AI moderation                                                             |   10   |
+| AI features                 | Grounded commentary and answers, guardrails                                                     |   18   |
+| Engineering                 | Contract tests, unit tests, docs, commits, UX                                                   |   15   |
+| Bonus                       | Any bonus feature, working live                                                                 |  +30   |
 
 > **Walkthrough will ask about:** how a reconnecting fan gets missed balls, how you stop the AI from inventing stats, and what breaks first at 100,000 fans.
