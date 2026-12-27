@@ -7,7 +7,7 @@ Krikbuzz Live is a mobile-first, AI-powered cricket match centre. It combines co
 - **Live application:** [krikbuzz-live-nine-xi.vercel.app](https://krikbuzz-live-nine-xi.vercel.app/)
 - **GitHub repository:** [SPSivapriya/Krikbuzz-Live](https://github.com/SPSivapriya/Krikbuzz-Live)
 - **Backend health:** [API health endpoint](https://krikbuzz-live-backend-z5uj.onrender.com/api/health)
-- **Technical documentation:** [Architecture](architecture.md)
+- **Technical documentation:** [Architecture](ARCHITECTURE.md)
 
 ## Project overview
 
